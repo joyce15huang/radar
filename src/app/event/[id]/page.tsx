@@ -9,7 +9,7 @@ import { PeopleSection } from "@/components/PeopleSection";
 import { CarpoolSection } from "@/components/CarpoolSection";
 import { LedgerSection } from "@/components/LedgerSection";
 import { TaskSection } from "@/components/TaskSection";
-import { PlanChat } from "@/components/PlanChat";
+import { MessageCircle, ChevronRight as OpenArrow } from "lucide-react";
 import { EventFeePanel } from "@/components/EventFeePanel";
 import { PostComposer } from "@/components/PostComposer";
 import { AddSectionBar } from "@/components/SectionControls";
@@ -223,7 +223,22 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
       allowReinvite={allowReinvite}
     />
   );
-  const chat = <PlanChat eventId={id} />;
+  // The chat opens full screen, like any messaging app.
+  const chat = (
+    <Link
+      href={`/chat/${id}`}
+      className="flex items-center gap-3 rounded-[18px] bg-white px-4 py-3.5 shadow-[0_8px_24px_rgba(80,50,35,0.07)]"
+    >
+      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-fuchsia-100 text-fuchsia-800">
+        <MessageCircle className="h-5 w-5" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[16px] font-bold text-neutral-900">Chat</span>
+        <span className="block truncate text-[13px] text-neutral-500">Rides, gear, who&rsquo;s bringing what</span>
+      </span>
+      <OpenArrow className="h-5 w-5 shrink-0 text-neutral-400" />
+    </Link>
+  );
 
   return (
     <main className="min-h-dvh bg-linen">

@@ -21,6 +21,13 @@ export interface ChatMessage {
   body: string;
   createdAt: string;
   isMine: boolean;
+  /** A photo sent in the message. */
+  imageUrl?: string | null;
+}
+
+/** A photo path someone uploaded themselves: "<their login id>/<uuid>.jpg". */
+export function ownImagePath(path: unknown, userId: string): path is string {
+  return typeof path === "string" && path.length < 200 && new RegExp(`^${userId}/[0-9a-f-]{36}\\.(jpg|jpeg|png|webp)$`, "i").test(path);
 }
 
 export interface PrivateThread {
@@ -39,4 +46,8 @@ export interface ChatView {
   closesAt: string | null;
   closed: boolean;
   canAnnounce: boolean;
+  /** How many others have read the group chat up to your last message (null = not tracked). */
+  groupReadBy: number | null;
+  /** Per private thread: has the other person read your last note? */
+  privateRead: Record<string, boolean>;
 }

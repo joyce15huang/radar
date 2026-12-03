@@ -115,7 +115,7 @@ export function OpenPostItem({ post, linkBody = true, divider = true }: { post: 
             {count > 0 && <span className="text-[13px] tabular-nums">{count}</span>}
           </button>
           {!post.mine && (
-            <Link href={`/p/${post.id}#message`} aria-label={`Message ${post.authorName}`} className="flex h-9 items-center px-1">
+            <Link href={`/p/${post.id}/chat`} aria-label={`Message ${post.authorName}`} className="flex h-9 items-center px-1">
               <MessageCircle className="h-5 w-5" strokeWidth={1.8} />
             </Link>
           )}

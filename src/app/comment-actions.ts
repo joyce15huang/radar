@@ -5,7 +5,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getActor } from "@/lib/actor";
 import { notify } from "@/lib/push";
 import { canManage, type TeamRole } from "@/lib/teams";
-import { chatClosesAt, NEEDS_0044, type ChatMessage, type ChatView, type PrivateThread } from "@/lib/chat";
+import { chatClosesAt, NEEDS_0044, ownImagePath, type ChatMessage, type ChatView, type PrivateThread } from "@/lib/chat";
+import { publicImageUrl } from "@/lib/storage";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -120,6 +121,7 @@ interface Row {
   created_at: string;
   kind?: string | null;
   private_to?: string | null;
+  image_path?: string | null;
 }
 
 /** Everything the plan's chat shows the caller. Empty for people not on the plan. */
@@ -132,11 +134,19 @@ export async function getChat(eventId: string): Promise<ChatView | null> {
   if (!found?.onIt) return null;
 
   let rows: Row[] = [];
-  const full = await admin
+  // With photos (0052), else without, else before 0044.
+  let full = await admin
     .from("event_comments")
-    .select("id, author_id, body, created_at, kind, private_to")
+    .select("id, author_id, body, created_at, kind, private_to, image_path")
     .eq("event_id", eventId)
     .order("created_at", { ascending: true });
+  if (full.error) {
+    full = (await admin
+      .from("event_comments")
+      .select("id, author_id, body, created_at, kind, private_to")
+      .eq("event_id", eventId)
+      .order("created_at", { ascending: true })) as typeof full;
+  }
   if (full.error) {
     // Before 0044: everything is plain shared chat.
     const { data } = await admin
@@ -162,6 +172,7 @@ export async function getChat(eventId: string): Promise<ChatView | null> {
     body: r.body,
     createdAt: r.created_at,
     isMine: r.author_id === me,
+    imageUrl: publicImageUrl(r.image_path),
   });
 
   const threads = new Map<string, PrivateThread>();
@@ -173,7 +184,31 @@ export async function getChat(eventId: string): Promise<ChatView | null> {
     threads.set(other, t);
   }
 
+  // Read receipts from chat_reads (0045): who has read up to my last message.
+  let groupReadBy: number | null = null;
+  const privateRead: Record<string, boolean> = {};
+  const reads = await admin.from("chat_reads").select("user_id, thread, last_read_at").eq("event_id", eventId);
+  if (!reads.error) {
+    const readRows = (reads.data ?? []) as { user_id: string; thread: string; last_read_at: string }[];
+    const lastMine = (list: Row[]) => {
+      const m = [...list].reverse().find((r) => r.author_id === me);
+      return m ? Date.parse(m.created_at) : null;
+    };
+    const myGroup = lastMine(visible.filter((r) => !r.private_to && r.kind !== "announcement"));
+    if (myGroup !== null) {
+      groupReadBy = readRows.filter((r) => r.thread === "group" && r.user_id !== me && Date.parse(r.last_read_at) >= myGroup).length;
+    }
+    for (const [other, t] of threads) {
+      const mine = [...t.messages].reverse().find((m) => m.isMine);
+      if (!mine) continue;
+      const theirs = readRows.find((r) => r.user_id === other && r.thread === me);
+      privateRead[other] = !!theirs && Date.parse(theirs.last_read_at) >= Date.parse(mine.createdAt);
+    }
+  }
+
   return {
+    groupReadBy,
+    privateRead,
     messages: visible.filter((r) => !r.private_to && r.kind !== "announcement").map(msg),
     announcements: visible
       .filter((r) => !r.private_to && r.kind === "announcement")
@@ -196,7 +231,11 @@ export interface CommentResult {
  * Post to the plan's chat. `announce` (host / team captains only) pins it at the
  * top and puts it on every guest's Today. Closed chats refuse new messages.
  */
-export async function postChat(eventId: string, body: string, opts: { announce?: boolean } = {}): Promise<CommentResult> {
+export async function postChat(
+  eventId: string,
+  body: string,
+  opts: { announce?: boolean; imagePath?: string | null } = {},
+): Promise<CommentResult> {
   const actor = await getActor();
   if (!actor) return { ok: false, error: "You're not signed in." };
   const me = actor.actorId;
@@ -205,12 +244,15 @@ export async function postChat(eventId: string, body: string, opts: { announce?:
   if (!found?.onIt) return { ok: false, error: "You're not on this plan." };
   if (isClosed(found.plan.closesAt)) return { ok: false, error: "This chat has closed." };
   const clean = body.trim();
-  if (!clean) return { ok: false, error: "Write something first." };
+  const image = opts.imagePath && !opts.announce && ownImagePath(opts.imagePath, actor.userId) ? opts.imagePath : null;
+  if (!clean && !image) return { ok: false, error: "Write something first." };
   if (clean.length > 2000) return { ok: false, error: "That's too long." };
 
   if (!opts.announce) {
-    const { error } = await admin.from("event_comments").insert({ event_id: eventId, author_id: me, body: clean });
-    if (error) return { ok: false, error: error.message };
+    const { error } = await admin
+      .from("event_comments")
+      .insert({ event_id: eventId, author_id: me, body: clean, ...(image ? { image_path: image } : {}) });
+    if (error) return { ok: false, error: image && /image_path/.test(error.message) ? "Photos need database migration 0052." : error.message };
     // Everyone going (and the host), not people who haven't answered yet.
     const { data: going } = await admin
       .from("cards")
@@ -220,7 +262,7 @@ export async function postChat(eventId: string, body: string, opts: { announce?:
       .eq("status", "accepted");
     const to = [...(going ?? []).map((c) => c.user_id as string), found.plan.creatorId].filter((id) => id && id !== me);
     const myName = actor.activeProfile.username ?? actor.activeProfile.displayName ?? "Someone";
-    notify(to, { title: found.plan.title, body: `${myName}: ${clean}`, url: `/chat/${eventId}`, tag: `chat-${eventId}` });
+    notify(to, { title: found.plan.title, body: `${myName}: ${clean || "📷 Photo"}`, url: `/chat/${eventId}`, tag: `chat-${eventId}` });
     revalidatePath(`/event/${eventId}`);
     return { ok: true };
   }
@@ -279,7 +321,7 @@ export async function postChat(eventId: string, body: string, opts: { announce?:
 }
 
 /** A note only you and one other person on the plan can see. */
-export async function sendPrivateNote(eventId: string, toId: string, body: string): Promise<CommentResult> {
+export async function sendPrivateNote(eventId: string, toId: string, body: string, imagePath?: string | null): Promise<CommentResult> {
   const actor = await getActor();
   if (!actor) return { ok: false, error: "You're not signed in." };
   const me = actor.actorId;
@@ -304,15 +346,20 @@ export async function sendPrivateNote(eventId: string, toId: string, body: strin
   }
   if (isClosed(found.plan.closesAt)) return { ok: false, error: "This chat has closed." };
   const clean = body.trim();
-  if (!clean) return { ok: false, error: "Write something first." };
+  const image = imagePath && ownImagePath(imagePath, actor.userId) ? imagePath : null;
+  if (!clean && !image) return { ok: false, error: "Write something first." };
   if (clean.length > 2000) return { ok: false, error: "That's too long." };
   const { error } = await admin
     .from("event_comments")
-    .insert({ event_id: eventId, author_id: me, body: clean, private_to: toId });
-  if (error) return { ok: false, error: /private_to/.test(error.message) ? NEEDS_0044 : error.message };
+    .insert({ event_id: eventId, author_id: me, body: clean, private_to: toId, ...(image ? { image_path: image } : {}) });
+  if (error)
+    return {
+      ok: false,
+      error: /private_to/.test(error.message) ? NEEDS_0044 : image && /image_path/.test(error.message) ? "Photos need database migration 0052." : error.message,
+    };
   notify([toId], {
     title: actor.activeProfile.username ?? actor.activeProfile.displayName ?? "Someone",
-    body: clean,
+    body: clean || "📷 Photo",
     url: `/chat/${eventId}?with=${me}`,
     tag: `note-${eventId}-${me}`,
   });

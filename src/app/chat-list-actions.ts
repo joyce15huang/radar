@@ -209,7 +209,7 @@ async function listPlanChats(): Promise<ChatRow[]> {
         last: lastMsg
           ? {
               author: lastMsg.author_id === me ? "You" : (names.get(lastMsg.author_id) ?? "Someone"),
-              body: lastMsg.body,
+              body: lastMsg.body || "📷 Photo",
               at: lastMsg.created_at,
               announcement: lastMsg.kind === "announcement",
             }

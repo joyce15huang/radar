@@ -10,6 +10,8 @@ import { areaOf, shortPlace, type AreaKey } from "@/lib/areas";
 import { serverTimeZone } from "@/lib/tz";
 import { createDirectEvent } from "@/app/poll-actions";
 import { notify } from "@/lib/push";
+import { ownImagePath } from "@/lib/chat";
+import { publicImageUrl } from "@/lib/storage";
 import { ago, isThisWeekend, titleFromBody, whenLabel, type Audience, type FeedPost } from "@/lib/openPosts";
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -286,6 +288,79 @@ export async function markPostRead(id: string): Promise<void> {
     .is("read_at", null);
 }
 
+export interface PostThreadView {
+  postId: string;
+  peerId: string;
+  peerName: string;
+  /** "Anyone want to play bball tonight?" */
+  title: string;
+  /** "Tonight, 7 PM" */
+  when: string;
+  mine: boolean;
+  closed: boolean;
+  readByPeer: boolean;
+  messages: { id: string; isMine: boolean; body: string; imageUrl: string | null; createdAt: string }[];
+}
+
+/**
+ * One private thread on a post, for the full-screen chat. The poster passes the
+ * other person's id; anyone else talks to the poster. Marks it read.
+ */
+export async function getPostThread(id: string, withId?: string | null): Promise<PostThreadView | null> {
+  const actor = await getActor();
+  if (!actor) return null;
+  const me = actor.actorId;
+  const admin = createAdminClient();
+  const p = await loadPost(admin, id);
+  if (!p || !canSee(p, await circleOf(admin, me))) return null;
+  const peer = p.author_id === me ? withId : p.author_id;
+  if (!peer || !UUID_RE.test(peer) || peer === me) return null;
+
+  const cols = "id, sender_id, to_id, body, created_at, read_at";
+  let res = await admin
+    .from("open_post_messages")
+    .select(`${cols}, image_path`)
+    .eq("post_id", id)
+    .or(`and(sender_id.eq.${me},to_id.eq.${peer}),and(sender_id.eq.${peer},to_id.eq.${me})`)
+    .order("created_at");
+  if (res.error) {
+    res = (await admin
+      .from("open_post_messages")
+      .select(cols)
+      .eq("post_id", id)
+      .or(`and(sender_id.eq.${me},to_id.eq.${peer}),and(sender_id.eq.${peer},to_id.eq.${me})`)
+      .order("created_at")) as typeof res;
+  }
+  const rows = (res.data ?? []) as { id: string; sender_id: string; body: string; created_at: string; read_at: string | null; image_path?: string | null }[];
+  await admin
+    .from("open_post_messages")
+    .update({ read_at: new Date().toISOString() })
+    .eq("post_id", id)
+    .eq("sender_id", peer)
+    .eq("to_id", me)
+    .is("read_at", null);
+  const names = await namesOf(admin, [peer]);
+  const lastMine = [...rows].reverse().find((r) => r.sender_id === me);
+  const tz = await serverTimeZone();
+  return {
+    postId: id,
+    peerId: peer,
+    peerName: names.get(peer) ?? "someone",
+    title: titleFromBody(p.body),
+    when: whenLabel(p.starts_at, p.has_time, tz),
+    mine: p.author_id === me,
+    closed: Date.parse(p.expires_at) + 2 * 86_400_000 < Date.now(),
+    readByPeer: !!lastMine?.read_at,
+    messages: rows.map((r) => ({
+      id: r.id,
+      isMine: r.sender_id === me,
+      body: r.body,
+      imageUrl: publicImageUrl(r.image_path),
+      createdAt: r.created_at,
+    })),
+  };
+}
+
 export interface PostChatRow {
   postId: string;
   peerId: string;
@@ -334,7 +409,7 @@ export async function listPostChats(): Promise<PostChatRow[]> {
       peerName: names.get(peer) ?? "someone",
       title: titleFromBody(post.body),
       startsAt: post.starts_at,
-      last: { author: last.sender_id === me ? "You" : (names.get(last.sender_id) ?? "someone"), body: last.body, at: last.created_at },
+      last: { author: last.sender_id === me ? "You" : (names.get(last.sender_id) ?? "someone"), body: last.body || "📷 Photo", at: last.created_at },
       unread: list.filter((m) => m.to_id === me && !m.read_at).length,
       count: list.length,
       closed: Date.parse(post.expires_at) + 2 * 86_400_000 < Date.now(),
@@ -376,12 +451,13 @@ export async function convertToPlan(id: string): Promise<Result> {
 }
 
 /** A private message between a reader and the poster. The poster replies to someone who wrote or saved. */
-export async function sendPostMessage(id: string, body: string, toId?: string): Promise<Result> {
+export async function sendPostMessage(id: string, body: string, toId?: string, imagePath?: string | null): Promise<Result> {
   const actor = await getActor();
   if (!actor) return { ok: false, error: "You're not signed in." };
   const me = actor.actorId;
   const text = String(body ?? "").trim().slice(0, 1000);
-  if (!text) return { ok: false, error: "Write a message." };
+  const image = imagePath && ownImagePath(imagePath, actor.userId) ? imagePath : null;
+  if (!text && !image) return { ok: false, error: "Write a message." };
   const admin = createAdminClient();
   const p = await loadPost(admin, id);
   if (!p || !canSee(p, await circleOf(admin, me))) return { ok: false, error: "That post isn't available." };
@@ -403,10 +479,12 @@ export async function sendPostMessage(id: string, body: string, toId?: string): 
     .eq("sender_id", me)
     .gte("created_at", since);
   if ((count ?? 0) >= 60) return { ok: false, error: "Slow down a little — try again soon." };
-  const { error } = await admin.from("open_post_messages").insert({ post_id: id, sender_id: me, to_id: to, body: text });
-  if (error) return { ok: false, error: error.message };
+  const { error } = await admin
+    .from("open_post_messages")
+    .insert({ post_id: id, sender_id: me, to_id: to, body: text, ...(image ? { image_path: image } : {}) });
+  if (error) return { ok: false, error: image && /image_path|check/.test(error.message) ? "Photos need database migration 0052." : error.message };
   const myName = actor.activeProfile.username ?? actor.activeProfile.displayName ?? "Someone";
-  notify([to], { title: myName, body: text, url: `/p/${id}`, tag: `pm-${id}-${me}` });
+  notify([to], { title: myName, body: text || "📷 Photo", url: `/p/${id}/chat?with=${me}`, tag: `pm-${id}-${me}` });
   revalidatePath(`/p/${id}`);
   return { ok: true };
 }
