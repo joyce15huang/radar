@@ -5,8 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { BedDouble, ChevronRight, Loader2, PenLine, Ticket } from "lucide-react";
 import { clientTimeZone } from "@/lib/localDateTime";
-import { addDays, timeLabel, tripLabel } from "@/lib/itinerary";
-import { buildSchedule, type Leg, type PlanItem, type Stay } from "@/lib/trip";
+import { addDays, tripLabel } from "@/lib/itinerary";
+import { buildSchedule, shortTime, type Leg, type PlanItem, type Stay } from "@/lib/trip";
 import { setTripDates } from "@/app/trip-actions";
 import { CARD, dayOf, Faces, MODE_ICON } from "./bits";
 import { StaysGrid } from "./StaysGrid";
@@ -22,7 +22,7 @@ export interface PostCard {
   intro: string;
 }
 
-type Tab = "schedule" | "bookings" | "costs";
+type Tab = "schedule" | "bookings" | "tasks" | "costs";
 
 /** A trip's page: cover + intro from the write-up, then Schedule · Bookings · Costs. */
 export function TripView({
@@ -39,6 +39,7 @@ export function TripView({
   chat,
   rsvp,
   people,
+  tasks,
   costs,
 }: {
   eventId: string;
@@ -54,6 +55,7 @@ export function TripView({
   chat: React.ReactNode;
   rsvp: React.ReactNode;
   people: React.ReactNode;
+  tasks: React.ReactNode;
   costs: React.ReactNode;
 }) {
   // A fresh trip opens on Bookings, where the filling-in happens.
@@ -113,6 +115,7 @@ export function TripView({
             [
               ["schedule", "Schedule"],
               ["bookings", "Bookings"],
+              ["tasks", "Tasks"],
               ["costs", "Costs"],
             ] as const
           ).map(([k, label]) => (
@@ -141,6 +144,7 @@ export function TripView({
               <PlansSection eventId={eventId} start={start} days={days} plans={plans} />
             </div>
           )}
+          {tab === "tasks" && tasks}
           {tab === "costs" && costs}
         </div>
       </div>
@@ -180,8 +184,8 @@ function Schedule({
               d.items.map((it) => {
                 const Icon = it.kind === "leg" && it.mode ? MODE_ICON[it.mode] : Ticket;
                 return (
-                  <div key={`${it.kind}-${it.id}`} className="flex items-start gap-2.5 py-2">
-                    <span className="w-[68px] shrink-0 pt-0.5 text-[13px] font-bold text-fuchsia-800">{timeLabel(it.time)}</span>
+                  <div key={it.key} className="flex items-start gap-2.5 py-2">
+                    <span className="w-[68px] shrink-0 pt-0.5 text-[13px] font-bold text-fuchsia-800">{shortTime(it.time)}</span>
                     <Icon className="mt-0.5 h-[18px] w-[18px] shrink-0 text-fuchsia-800" strokeWidth={1.9} />
                     <span className="min-w-0 flex-1">
                       <span className="block text-[15px] text-neutral-900">{it.title}</span>

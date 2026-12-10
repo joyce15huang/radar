@@ -296,6 +296,7 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
               ) : null
             }
             people={people}
+            tasks={<TaskSection eventId={id} canRemove={isHost} />}
             costs={<LedgerSection eventId={id} canRemove={isHost} />}
           />
           {isHost && myCard?.id && (

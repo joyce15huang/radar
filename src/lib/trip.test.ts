@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { buildSchedule, cleanPostDoc, cleanLegData, cleanPost, cleanStayData, placeStay, postStats, toItinDays, type Leg, type Stay } from "./trip";
+import { buildSchedule, cleanPostDoc, parseClock, shortTime, cleanLegData, cleanPost, cleanStayData, placeStay, postStats, toItinDays, type Leg, type Stay } from "./trip";
 
-const stay = (id: string, from: number, nights: number): Stay => ({ id, name: id, url: null, image: null, site: null, from, nights, by: "u" });
+const stay = (id: string, from: number, nights: number): Stay => ({ id, name: id, url: null, image: null, site: null, from, nights, links: [], photos: [], note: null, by: "u" });
 
 describe("trip", () => {
   it("cleans a stay to fit the nights", () => {
@@ -10,6 +10,11 @@ describe("trip", () => {
     expect(cleanStayData({ name: "Casa", from: 5, nights: 1 }, 6)).toBeNull();
     expect(cleanStayData({ name: "", from: 0 }, 6)).toBeNull();
     expect(cleanStayData({ name: "x", from: 0, url: "javascript:alert(1)" }, 6)?.url).toBeNull();
+    const d = cleanStayData(
+      { name: "x", from: 0, links: ["https://a.com/1", "javascript:x", "https://a.com/1"], photos: ["../x.jpg", "0b0e7e2a-1111-4222-8333-444455556666/0b0e7e2a-1111-4222-8333-444455556667.jpg"], note: " conf HX92 " },
+      6,
+    );
+    expect(d).toMatchObject({ links: ["https://a.com/1"], photos: ["0b0e7e2a-1111-4222-8333-444455556666/0b0e7e2a-1111-4222-8333-444455556667.jpg"], note: "conf HX92" });
   });
   it("needs a day and something to show for a leg", () => {
     expect(cleanLegData({ mode: "flight", title: "UA 1", day: 0, time: "07:05" }, 6)).toMatchObject({ mode: "flight", time: "07:05" });
@@ -27,8 +32,8 @@ describe("trip", () => {
   });
   it("builds the schedule", () => {
     const legs: Leg[] = [
-      { id: "l2", mode: "bus", title: "ADO", from: "Cancún", to: "Playa", day: 0, time: "17:00", by: "u", riders: [] },
-      { id: "l1", mode: "flight", title: "UA 1234", from: "SFO", to: "CUN", day: 0, time: "07:05", by: "u", riders: [] },
+      { id: "l2", mode: "bus", title: "ADO", from: "Cancún", to: "Playa", day: 0, time: "17:00", arrive: null, by: "u", riders: [] },
+      { id: "l1", mode: "flight", title: "UA 1234", from: "SFO", to: "CUN", day: 0, time: "07:05", arrive: null, by: "u", riders: [] },
     ];
     const s = buildSchedule(4, [stay("Casa", 0, 2)], legs, [{ id: "p", title: "Diving", day: 1, endDay: 2, time: "morning", by: "u" }]);
     expect(s[0].items.map((i) => i.id)).toEqual(["l1", "l2"]);
@@ -38,6 +43,34 @@ describe("trip", () => {
     expect(s[2].items[0]).toMatchObject({ title: "Diving", sub: "2 of 2" });
     expect(s[3].lastDay).toBe(true);
     expect(toItinDays(s)[1]).toEqual({ items: [{ time: "morning", title: "Diving · 1 of 2", place: null }], stay: "Casa" });
+  });
+  it("shows a ride leaving and arriving", () => {
+    const leg = (time: string, arrive: string): Leg => ({ id: "f", mode: "flight", title: "UA 1679", from: "SFO", to: "CUN", day: 0, time, arrive, by: "u", riders: [] });
+    const bus: Leg = { id: "b", mode: "bus", title: "ADO", from: "CUN", to: "Playa", day: 0, time: "18:00", arrive: null, by: "u", riders: [] };
+    const s = buildSchedule(3, [], [leg("08:45", "17:08"), bus], []);
+    expect(s[0].items.map((i) => [i.time, i.title, i.sub])).toEqual([
+      ["08:45", "Depart SFO", "UA 1679 · to CUN"],
+      ["17:08", "Arrive CUN", "UA 1679"],
+      ["18:00", "ADO · CUN → Playa", ""],
+    ]);
+    const red = buildSchedule(3, [], [leg("22:30", "06:10")], []);
+    expect(red[1].items[0]).toMatchObject({ title: "Arrive CUN", sub: "UA 1679 · next day", key: "f:arr" });
+    expect(cleanLegData({ title: "x", day: 0, time: "08:45", arrive: "25:00" }, 3)?.arrive).toBeNull();
+  });
+  it("reads typed times", () => {
+    expect(parseClock("5:08p")).toBe("17:08");
+    expect(parseClock("5:08 PM")).toBe("17:08");
+    expect(parseClock("8:45a")).toBe("08:45");
+    expect(parseClock("12a")).toBe("00:00");
+    expect(parseClock("12:30p")).toBe("12:30");
+    expect(parseClock("508p")).toBe("17:08");
+    expect(parseClock("17:08")).toBe("17:08");
+    expect(parseClock("13p")).toBeNull();
+    expect(parseClock("5:61p")).toBeNull();
+    expect(parseClock("soon")).toBeNull();
+    expect(shortTime("17:08")).toBe("5:08p");
+    expect(shortTime("08:00")).toBe("8a");
+    expect(shortTime("morning")).toBe("Morning");
   });
   it("cleans the post", () => {
     const p = cleanPost([

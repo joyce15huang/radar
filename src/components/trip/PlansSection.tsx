@@ -3,10 +3,10 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Ticket, X } from "lucide-react";
-import { SLOTS, timeLabel } from "@/lib/itinerary";
-import type { PlanItem } from "@/lib/trip";
+import { SLOTS } from "@/lib/itinerary";
+import { shortTime, type PlanItem } from "@/lib/trip";
 import { addPlan, removeTripItem } from "@/app/trip-actions";
-import { CARD, DaySelect, dayOf, Field, SectionTitle } from "./bits";
+import { CARD, DaySelect, dayOf, Field, SectionTitle, TimeField } from "./bits";
 
 export function PlansSection({ eventId, start, days, plans }: { eventId: string; start: string; days: number; plans: PlanItem[] }) {
   const router = useRouter();
@@ -16,7 +16,7 @@ export function PlansSection({ eventId, start, days, plans }: { eventId: string;
   return (
     <section>
       <SectionTitle icon={Ticket}>Plans &amp; tours</SectionTitle>
-      <div className={`${CARD} overflow-hidden`}>
+      <div className={CARD}>
         {plans.map((p) => (
           <div key={p.id} className="flex items-center gap-3 border-b border-neutral-100 px-3.5 py-2.5">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[#F6EFE8]">
@@ -25,7 +25,7 @@ export function PlansSection({ eventId, start, days, plans }: { eventId: string;
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[15px] font-semibold text-neutral-900">{p.title}</span>
               <span className="block truncate text-[13px] text-neutral-500">
-                {[p.endDay > p.day ? `${dayOf(start, p.day)} – ${dayOf(start, p.endDay)}` : dayOf(start, p.day), timeLabel(p.time)]
+                {[p.endDay > p.day ? `${dayOf(start, p.day)} – ${dayOf(start, p.endDay)}` : dayOf(start, p.day), shortTime(p.time)]
                   .filter(Boolean)
                   .join(" · ")}
               </span>
@@ -101,7 +101,7 @@ function PlanForm({ eventId, start, days, onDone }: { eventId: string; start: st
           }}
           label="Day"
         />
-        <DaySelect start={start} days={days} value={Math.max(day, endDay)} onChange={setEndDay} min={day} label="Until" />
+        <DaySelect start={start} days={days} value={Math.max(day, endDay)} onChange={setEndDay} min={day} label="Until" align="right" />
       </div>
       <div className="flex flex-wrap items-center gap-1.5 py-2.5">
         {SLOTS.map((s) => (
@@ -113,18 +113,12 @@ function PlanForm({ eventId, start, days, onDone }: { eventId: string; start: st
               time === s ? "bg-neutral-900 text-white" : "border border-neutral-200 text-neutral-900"
             }`}
           >
-            {timeLabel(s)}
+            {shortTime(s)}
           </button>
         ))}
-        <input
-          type="time"
-          aria-label="Exact time"
-          value={isClock ? time : ""}
-          onChange={(e) => setTime(e.target.value)}
-          className={`h-8 rounded-full px-3 text-[13px] font-semibold outline-none ${
-            isClock ? "bg-neutral-900 text-white" : "border border-neutral-200 text-neutral-900"
-          }`}
-        />
+        <span className="w-28">
+          <TimeField label="Or a time" value={isClock ? time : ""} onChange={(t) => setTime(t)} placeholder="9:30a" />
+        </span>
       </div>
       {error && <p className="text-[13px] font-medium text-rose-700">{error}</p>}
       <div className="mt-1 flex items-center justify-end gap-4">

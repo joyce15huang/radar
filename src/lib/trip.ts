@@ -26,6 +26,10 @@ export interface Stay {
   /** First night, counted from 0 (the night of day 1). */
   from: number;
   nights: number;
+  /** Extra links (booking page, map) and screenshots (reservation), plus a short note. */
+  links: string[];
+  photos: string[];
+  note: string | null;
   by: string;
 }
 export interface Leg {
@@ -37,7 +41,10 @@ export interface Leg {
   to: string | null;
   /** Day index, 0 = day 1. */
   day: number;
+  /** Departs (HH:MM). */
   time: string | null;
+  /** Arrives (HH:MM). Earlier than the departure means the next day. */
+  arrive: string | null;
   by: string;
   riders: Person[];
 }
@@ -51,6 +58,8 @@ export interface PlanItem {
 }
 
 export const MAX_TRIP_DAYS = 30;
+/** A photo we uploaded: "<login id>/<uuid>.jpg". */
+export const PATH_RE = /^[0-9a-f-]{36}\/[0-9a-f-]{36}\.jpg$/;
 const clip = (v: unknown, n: number): string =>
   typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, n) : "";
 const isClock = (t: unknown): t is string => typeof t === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
@@ -75,7 +84,12 @@ export function cleanStayData(raw: unknown, days: number) {
   const name = clip(r.name, 100);
   if (from === null || !name) return null;
   const n = int(r.nights, 1, nights - from) ?? 1;
-  return { name, url: httpUrl(r.url), image: httpUrl(r.image), site: clip(r.site, 60) || null, from, nights: n };
+  const links = Array.isArray(r.links) ? [...new Set(r.links.map(httpUrl).filter((u): u is string => !!u))].slice(0, 8) : [];
+  const photos = Array.isArray(r.photos)
+    ? [...new Set(r.photos.filter((x): x is string => typeof x === "string" && PATH_RE.test(x)))].slice(0, 8)
+    : [];
+  const note = typeof r.note === "string" ? r.note.replace(/[\u0000-\u0008\u000b-\u001f]/g, "").trim().slice(0, 500) || null : null;
+  return { name, url: httpUrl(r.url), image: httpUrl(r.image), site: clip(r.site, 60) || null, from, nights: n, links, photos, note };
 }
 export function cleanLegData(raw: unknown, days: number) {
   const r = (raw ?? {}) as Record<string, unknown>;
@@ -85,7 +99,9 @@ export function cleanLegData(raw: unknown, days: number) {
   const from = clip(r.from, 60) || null;
   const to = clip(r.to, 60) || null;
   if (day === null || (!title && !from && !to)) return null;
-  return { mode, title, from, to, day, time: isClock(r.time) ? (r.time as string) : null };
+  const time = isClock(r.time) ? (r.time as string) : null;
+  const arrive = isClock(r.arrive) ? (r.arrive as string) : null;
+  return { mode, title, from, to, day, time, arrive };
 }
 export function cleanPlanData(raw: unknown, days: number) {
   const r = (raw ?? {}) as Record<string, unknown>;
@@ -133,6 +149,8 @@ export function placeStay<T extends { id: string; from: number; nights: number }
 export interface SchedItem {
   kind: "leg" | "plan";
   id: string;
+  /** Unique per row (a ride can show up twice: depart and arrive). */
+  key: string;
   time: string | null;
   title: string;
   sub: string;
@@ -163,7 +181,30 @@ export function buildSchedule(days: number, stays: Stay[], legs: Leg[], plans: P
   }));
   for (const l of legs) {
     if (l.day < 0 || l.day >= days) continue;
-    out[l.day].items.push({ kind: "leg", id: l.id, time: l.time, title: legTitle(l), sub: "", mode: l.mode, riders: l.riders });
+    const base = { kind: "leg" as const, id: l.id, mode: l.mode, riders: l.riders };
+    if (!l.arrive) {
+      out[l.day].items.push({ ...base, key: l.id, time: l.time, title: legTitle(l), sub: "" });
+      continue;
+    }
+    // With an arrival time the ride shows twice: when it leaves, and when it lands.
+    const what = l.title || MODE_LABEL[l.mode];
+    out[l.day].items.push({
+      ...base,
+      key: `${l.id}:dep`,
+      time: l.time,
+      title: l.from ? `Depart ${l.from}` : `Depart · ${what}`,
+      sub: [l.from ? what : "", l.to ? `to ${l.to}` : ""].filter(Boolean).join(" · "),
+    });
+    const nextDay = !!l.time && l.arrive < l.time;
+    const d = l.day + (nextDay ? 1 : 0);
+    if (d < days)
+      out[d].items.push({
+        ...base,
+        key: `${l.id}:arr`,
+        time: l.arrive,
+        title: l.to ? `Arrive ${l.to}` : `Arrive · ${what}`,
+        sub: [l.to ? what : "", nextDay ? "next day" : ""].filter(Boolean).join(" · "),
+      });
   }
   for (const p of plans) {
     const span = p.endDay - p.day + 1;
@@ -171,6 +212,7 @@ export function buildSchedule(days: number, stays: Stay[], legs: Leg[], plans: P
       out[d].items.push({
         kind: "plan",
         id: p.id,
+        key: `${p.id}:${d}`,
         time: p.time,
         title: p.title,
         sub: span > 1 ? `${d - p.day + 1} of ${span}` : "",
@@ -205,7 +247,6 @@ export type Block =
   | { t: "ul"; items: Run[][] }
   | { t: "img"; path: string; caption: string };
 
-const PATH_RE = /^[0-9a-f-]{36}\/[0-9a-f-]{36}\.jpg$/;
 export const MAX_BLOCKS = 300;
 const MAX_CHARS = 30_000;
 
@@ -283,3 +324,33 @@ export const postTitle = (blocks: Block[]) => {
   const h = blocks.find((b) => b.t === "h") as { runs: Run[] } | undefined;
   return h ? runsText(h.runs).slice(0, 100) : "";
 };
+
+/**
+ * Read a typed time: "5:08p", "5:08 PM", "8:45a", "17:08", "508p", "5p", "noon".
+ * Returns "HH:MM" (24h) or null.
+ */
+export function parseClock(raw: string): string | null {
+  const v = raw.trim().toLowerCase().replace(/\./g, "").replace(/\s+/g, "");
+  if (!v) return null;
+  if (v === "noon") return "12:00";
+  if (v === "midnight") return "00:00";
+  const m = v.match(/^(\d{1,2})(?::?(\d{2}))?(a|am|p|pm)?$/);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const min = m[2] ? Number(m[2]) : 0;
+  const ap = m[3]?.[0];
+  if (min > 59) return null;
+  if (ap) {
+    if (h < 1 || h > 12) return null;
+    h = (h % 12) + (ap === "p" ? 12 : 0);
+  } else if (h > 23) return null;
+  return `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+}
+/** "17:08" → "5:08p"; "08:00" → "8a". Slots read as words. */
+export function shortTime(t: string | null): string {
+  if (!t) return "";
+  if (isSlot(t)) return t[0].toUpperCase() + t.slice(1);
+  if (!isClock(t)) return "";
+  const [h, m] = t.split(":").map(Number);
+  return `${((h + 11) % 12) + 1}${m ? `:${String(m).padStart(2, "0")}` : ""}${h < 12 ? "a" : "p"}`;
+}

@@ -3,10 +3,9 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Plane, X } from "lucide-react";
-import { timeLabel } from "@/lib/itinerary";
-import { legTitle, MODE_LABEL, MODES, type Leg, type Mode } from "@/lib/trip";
+import { legTitle, MODE_LABEL, MODES, shortTime, type Leg, type Mode } from "@/lib/trip";
 import { addLeg, removeTripItem, toggleRide } from "@/app/trip-actions";
-import { CARD, DaySelect, dayOf, Faces, Field, MODE_ICON, SectionTitle } from "./bits";
+import { CARD, DaySelect, dayOf, Faces, Field, MODE_ICON, SectionTitle, TimeField } from "./bits";
 
 /** Getting around: everyone adds their own flight or ride, or +1s one already here. */
 export function RidesSection({
@@ -38,7 +37,7 @@ export function RidesSection({
   return (
     <section>
       <SectionTitle icon={Plane}>Getting around</SectionTitle>
-      <div className={`${CARD} overflow-hidden`}>
+      <div className={CARD}>
         {legs.map((l) => {
           const Icon = MODE_ICON[l.mode];
           const onIt = l.riders.some((r) => r.id === me);
@@ -51,7 +50,7 @@ export function RidesSection({
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[15px] font-semibold text-neutral-900">{legTitle(l)}</span>
                 <span className="block truncate text-[13px] text-neutral-500">
-                  {[dayOf(start, l.day), timeLabel(l.time)].filter(Boolean).join(" · ")}
+                  {[dayOf(start, l.day), [shortTime(l.time), shortTime(l.arrive)].filter(Boolean).join(" → ")].filter(Boolean).join(" · ")}
                 </span>
               </span>
               <Faces people={l.riders} />
@@ -115,13 +114,14 @@ function LegForm({ eventId, start, days, onDone }: { eventId: string; start: str
   const [to, setTo] = useState("");
   const [day, setDay] = useState(0);
   const [time, setTime] = useState("");
+  const [arrive, setArrive] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function save() {
     setSaving(true);
     setError(null);
-    const res = await addLeg({ eventId, mode, title, from, to, day, time: time || null });
+    const res = await addLeg({ eventId, mode, title, from, to, day, time: time || null, arrive: arrive || null });
     setSaving(false);
     if (!res.ok) return setError(res.error ?? "Couldn't add it.");
     onDone();
@@ -154,9 +154,10 @@ function LegForm({ eventId, start, days, onDone }: { eventId: string; start: str
         <Field label="From" value={from} onChange={setFrom} placeholder={mode === "flight" ? "SFO" : ""} />
         <Field label="To" value={to} onChange={setTo} placeholder={mode === "flight" ? "CUN" : ""} />
       </div>
-      <div className="grid grid-cols-[1fr_auto] gap-3">
-        <DaySelect start={start} days={days} value={day} onChange={setDay} label="Day" />
-        <Field label="Time" type="time" value={time} onChange={setTime} />
+      <DaySelect start={start} days={days} value={day} onChange={setDay} label="Day" />
+      <div className="grid grid-cols-2 gap-3">
+        <TimeField label="Departs" value={time} onChange={setTime} placeholder="8:45a" />
+        <TimeField label="Arrives" value={arrive} onChange={setArrive} placeholder="5:08p" />
       </div>
       {error && <p className="mt-2 text-[13px] font-medium text-rose-700">{error}</p>}
       <div className="mt-3 flex items-center justify-end gap-4">

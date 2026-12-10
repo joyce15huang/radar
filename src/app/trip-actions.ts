@@ -99,6 +99,9 @@ export async function setStay(input: {
   site?: string | null;
   from: number;
   nights: number;
+  links?: string[];
+  photos?: string[];
+  note?: string | null;
 }): Promise<TripResult> {
   const g = await gate(input.eventId);
   if ("error" in g) return { ok: false, error: g.error };
@@ -177,6 +180,7 @@ export async function addLeg(input: {
   to: string;
   day: number;
   time: string | null;
+  arrive?: string | null;
 }): Promise<TripResult> {
   const g = await gate(input.eventId);
   if ("error" in g) return { ok: false, error: g.error };

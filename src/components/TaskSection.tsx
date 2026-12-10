@@ -157,16 +157,27 @@ export function TaskSection({ eventId, canRemove = false }: { eventId: string; c
                     </span>
                   </button>
 
-                  {/* Opt in to an open task */}
-                  {open && (
+                  {/* Anyone can take a task, even one others already took (several people can share it). */}
+                  {!t.assignedToMe ? (
                     <button
                       type="button"
                       onClick={() => run(t.id, () => claimTask(t.id, true))}
                       disabled={busyId === t.id}
                       className="shrink-0 rounded-full border border-neutral-200 px-2.5 py-1 text-xs font-medium text-neutral-600 transition hover:bg-neutral-100 disabled:opacity-60 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
                     >
-                      I&rsquo;ll do it
+                      {open ? <>I&rsquo;ll do it</> : "Me too"}
                     </button>
+                  ) : (
+                    !t.isMine && (
+                      <button
+                        type="button"
+                        onClick={() => run(t.id, () => claimTask(t.id, false))}
+                        disabled={busyId === t.id}
+                        className="shrink-0 rounded-full px-2 py-1 text-xs font-medium text-neutral-400 transition hover:bg-neutral-100 hover:text-neutral-700 disabled:opacity-60"
+                      >
+                        Leave
+                      </button>
+                    )
                   )}
 
                   {t.isMine && (
