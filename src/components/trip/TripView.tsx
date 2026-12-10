@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { BedDouble, ChevronRight, Loader2, PenLine, Ticket } from "lucide-react";
+import { BedDouble, ChevronRight, Loader2, MessageCircle, PenLine, Ticket } from "lucide-react";
 import { clientTimeZone } from "@/lib/localDateTime";
 import { addDays, tripLabel } from "@/lib/itinerary";
 import { buildSchedule, type Leg, type PlanItem, type Stay } from "@/lib/trip";
@@ -23,7 +23,7 @@ export interface PostCard {
   intro: string;
 }
 
-type Tab = "schedule" | "itinerary" | "bookings" | "costs";
+type Tab = "itinerary" | "schedule" | "tasks" | "bookings" | "guests" | "costs";
 
 /**
  * A trip's page. View mode by default: tasks first (things to do before), then
@@ -41,10 +41,10 @@ export function TripView({
   postBody,
   me,
   isHost,
-  chat,
   rsvp,
   people,
   tasks,
+  openTasks = 0,
   costs,
 }: {
   eventId: string;
@@ -59,16 +59,19 @@ export function TripView({
   postBody: React.ReactNode;
   me: string;
   isHost: boolean;
-  chat: React.ReactNode;
+  /** Kept for callers; the chat is now an icon in the header. */
+  chat?: React.ReactNode;
   rsvp: React.ReactNode;
   people: React.ReactNode;
   tasks: React.ReactNode;
+  /** Tasks not done yet: the number on the Tasks tab. */
+  openTasks?: number;
   costs: React.ReactNode;
 }) {
   // A fresh trip opens in edit mode, where the filling-in happens.
   const empty = stays.length + legs.length + plans.length === 0 && !post.has;
   const [editing, setEditing] = useState(empty);
-  const [tab, setTab] = useState<Tab>(empty ? "bookings" : "schedule");
+  const [tab, setTab] = useState<Tab>(empty ? "bookings" : post.has ? "itinerary" : "schedule");
   const [editStay, setEditStay] = useState<string | null>(null);
 
   const tabs: [Tab, string][] = editing
@@ -77,9 +80,11 @@ export function TripView({
         ["bookings", "Bookings"],
       ]
     : [
-        ["schedule", "Schedule"],
         ...(post.has ? ([["itinerary", "Itinerary"]] as [Tab, string][]) : []),
+        ["schedule", "Schedule"],
+        ["tasks", "Tasks"],
         ["bookings", "Bookings"],
+        ["guests", "Guests"],
         ["costs", "Costs"],
       ];
   const shown: Tab = tabs.some(([k]) => k === tab) ? tab : "schedule";
@@ -98,18 +103,29 @@ export function TripView({
           <h1 className="text-[28px] font-bold leading-tight tracking-tight text-neutral-900">{title}</h1>
           <p className="text-[14px] text-neutral-500">{tripLabel(start, days)}</p>
         </div>
+        <div className="mt-1 flex shrink-0 items-center gap-2">
+        {!editing && (
+          <Link
+            href={`/chat/${eventId}`}
+            aria-label="Chat"
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-neutral-200 text-neutral-900 hover:bg-neutral-100"
+          >
+            <MessageCircle className="h-[18px] w-[18px]" />
+          </Link>
+        )}
         <button
           type="button"
           onClick={() => {
             setEditing(!editing);
             setEditStay(null);
           }}
-          className={`mt-1 shrink-0 rounded-full px-4 py-1.5 text-[14px] font-bold ${
+          className={`shrink-0 rounded-full px-4 py-1.5 text-[14px] font-bold ${
             editing ? "bg-neutral-900 text-white" : "border border-neutral-200 text-neutral-900"
           }`}
         >
           {editing ? "Done" : "Edit"}
         </button>
+        </div>
       </div>
       {!editing && post.intro && <p className="mt-3 text-[16px] leading-relaxed text-neutral-900">{post.intro}</p>}
     </header>
@@ -125,7 +141,7 @@ export function TripView({
             <PenLine className="h-[18px] w-[18px] text-neutral-600" />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block text-[15px] font-bold text-neutral-900">{post.has ? "Edit the write-up" : "Write it up"}</span>
+            <span className="block text-[15px] font-bold text-neutral-900">{post.has ? "Edit itinerary" : "Write itinerary"}</span>
             {post.has && post.title && <span className="block truncate text-[13px] text-neutral-500">{post.title}</span>}
           </span>
           <ChevronRight className="h-5 w-5 shrink-0 text-neutral-400" />
@@ -133,13 +149,11 @@ export function TripView({
       ) : (
         <>
           {rsvp}
-          {chat}
-          {tasks}
         </>
       )}
 
       <div>
-        <div role="tablist" className="flex gap-5 border-b border-neutral-200">
+        <div role="tablist" className="flex gap-4 overflow-x-auto border-b border-neutral-200 [scrollbar-width:none]">
           {tabs.map(([k, label]) => (
             <button
               key={k}
@@ -150,11 +164,19 @@ export function TripView({
                 setTab(k);
                 setEditStay(null);
               }}
-              className={`-mb-px border-b-2 py-2 text-[15px] ${
+              className={`-mb-px shrink-0 border-b-2 py-2 text-[15px] ${
                 shown === k ? "border-neutral-900 font-bold text-neutral-900" : "border-transparent font-semibold text-neutral-500"
               }`}
             >
               {label}
+              {k === "tasks" && openTasks > 0 && (
+                <span
+                  aria-label={`${openTasks} not done`}
+                  className="ml-1 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-fuchsia-700 px-1 align-[1px] text-[11px] font-bold text-white"
+                >
+                  {openTasks}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -210,11 +232,12 @@ export function TripView({
                 {stays.length + legs.length + plans.length === 0 && <p className="text-[14px] text-neutral-400">Nothing booked yet.</p>}
               </div>
             ))}
+          {shown === "tasks" && tasks}
+          {shown === "guests" && people}
           {shown === "costs" && costs}
         </div>
       </div>
 
-      {!editing && people}
     </div>
   );
 }

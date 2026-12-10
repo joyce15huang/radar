@@ -255,26 +255,32 @@ export function CalendarList({
         <section key={g.key} id={`day-${g.key}`} className="scroll-mt-4">
           <h3 className="mb-2 px-1 text-[13px] font-semibold text-neutral-600">{g.label}</h3>
           <div className="space-y-2">
-            {g.cards.map((card) => (
-              <EventRow
-                key={card.id}
-                card={card}
-                past={variant === "past"}
-                tz={tz}
-                viewerId={viewerId}
-                touch={touch}
-                swiped={swipeOpen === card.id}
-                onSwipe={(open) => setSwipeOpen(open ? card.id : null)}
-                onSend={send}
-                onDelete={askDelete}
-                onRemove={() => remove(card.id)}
-                onUpdate={apply}
-                tripDay={g.tripDays?.find((t) => card.type === "social_invite" && t.trip.eventId === card.eventId)}
-              />
-            ))}
-            {g.tripDays
-              ?.filter((t) => !g.cards.some((c) => c.type === "social_invite" && c.eventId === t.trip.eventId))
-              .map((t) => <TripDayRow key={`${t.trip.eventId}:${t.index}`} trip={t.trip} index={t.index} />)}
+            {dayEntries(g, tz).map((e) =>
+              e.kind === "card" ? (
+                <EventRow
+                  key={e.card.id}
+                  card={e.card}
+                  past={variant === "past"}
+                  tz={tz}
+                  viewerId={viewerId}
+                  touch={touch}
+                  swiped={swipeOpen === e.card.id}
+                  onSwipe={(open) => setSwipeOpen(open ? e.card.id : null)}
+                  onSend={send}
+                  onDelete={askDelete}
+                  onRemove={() => remove(e.card.id)}
+                  onUpdate={apply}
+                  tripDay={g.tripDays?.find((t) => e.card.type === "social_invite" && t.trip.eventId === e.card.eventId)}
+                  noBar={e.noBar}
+                />
+              ) : e.kind === "tag" ? (
+                <TripTag key={e.key} trip={e.trip} index={e.index} />
+              ) : e.kind === "item" ? (
+                <TripItemRow key={e.key} trip={e.trip} index={e.index} item={e.item} first={e.first} />
+              ) : (
+                <TripStay key={e.key} stay={e.stay} />
+              ),
+            )}
           </div>
         </section>
       ))}
@@ -377,6 +383,130 @@ function withTripDays(groups: DayGroup[], trips: Record<string, Trip>, cards: Di
   }
   return [...byKey.values()].sort((a, b) =>
     a.key === "undated" ? 1 : b.key === "undated" ? -1 : a.key.localeCompare(b.key),
+  );
+}
+
+/* ---------- A trip's day, as separate blocks (trip name once, Day x on the left) ---------- */
+
+type DayEntry =
+  | { kind: "card"; card: DigestCardData; noBar: boolean; at: number }
+  | { kind: "tag"; key: string; trip: Trip; index: number; at: number }
+  | { kind: "item"; key: string; trip: Trip; index: number; item: Trip["days"][number]["items"][number]; first: boolean; at: number }
+  | { kind: "stay"; key: string; stay: string; at: number };
+
+/** Minutes into the day of a plan in tz (-1 when it has no time: it goes first). */
+function minutesIn(card: DigestCardData, tz: string): number {
+  const iso = cardIso(card);
+  const label = card.type === "social_invite" ? card.eventTime : card.type === "calendar_radar" ? card.time : "";
+  if (!iso || !label || !labelHasTime(label)) return -1;
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(iso));
+    const [h, m] = parts.split(":").map(Number);
+    return h * 60 + m;
+  } catch {
+    return -1;
+  }
+}
+const SLOT_AT: Record<string, number> = { morning: 540, afternoon: 780, night: 1080 };
+
+/**
+ * One day's rows: your plans and each trip item as its own block, in time order.
+ * The trip's own card gives way to its items (unless it's still an invite to answer).
+ */
+function dayEntries(g: DayGroup, tz: string): DayEntry[] {
+  const trips = (g.tripDays ?? []).filter((t) => t.trip.days.length >= 2);
+  const tripIds = new Set(trips.map((t) => t.trip.eventId));
+  const out: DayEntry[] = [];
+  for (const c of g.cards) {
+    const isTripCard = c.type === "social_invite" && !!c.eventId && tripIds.has(c.eventId);
+    if (isTripCard && c.status !== "pending") continue;
+    out.push({ kind: "card", card: c, noBar: trips.length > 0 && !isTripCard, at: minutesIn(c, tz) });
+  }
+  for (const { trip, index } of trips) {
+    const day = trip.days[index];
+    const k = `${trip.eventId}:${index}`;
+    let at = -0.5;
+    const items: DayEntry[] = [];
+    day.items.forEach((it, i) => {
+      // A clock time places it; otherwise it follows the item before it.
+      const t = it.time;
+      if (t && /^\d\d:\d\d$/.test(t)) at = Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+      else if (t && SLOT_AT[t] !== undefined && SLOT_AT[t] > at) at = SLOT_AT[t];
+      else at += 0.001;
+      items.push({ kind: "item", key: `${k}:${i}`, trip, index, item: it, first: i === 0, at });
+    });
+    const firstAt = items.length ? items[0].at - 0.0001 : -0.4;
+    out.push({ kind: "tag", key: `${k}:tag`, trip, index, at: firstAt });
+    out.push(...items);
+    if (day.stay) out.push({ kind: "stay", key: `${k}:stay`, stay: day.stay, at: 2000 });
+  }
+  return out
+    .map((e, i) => [e, i] as const)
+    .sort((a, b) => a[0].at - b[0].at || a[1] - b[1])
+    .map(([e]) => e);
+}
+
+/** "Day 2 │ ● Cozumel + Cancún" — the trip's name once a day, above its items. */
+function TripTag({ trip, index }: { trip: Trip; index: number }) {
+  const free = trip.days[index].items.length === 0;
+  return (
+    <div className="flex gap-3">
+      <div className="w-12 shrink-0 text-right">
+        {free && <p className="text-[13px] font-semibold leading-tight text-neutral-800">Day {index + 1}</p>}
+      </div>
+      <Link href={`/event/${trip.eventId}`} className="flex min-w-0 items-center gap-1.5 pl-1 text-[12px] font-bold text-fuchsia-700">
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-fuchsia-600" aria-hidden />
+        <span className="truncate">{trip.title}</span>
+      </Link>
+    </div>
+  );
+}
+
+/** One trip item as its own block: title, then the red time and the details. */
+function TripItemRow({
+  trip,
+  index,
+  item,
+  first,
+}: {
+  trip: Trip;
+  index: number;
+  item: Trip["days"][number]["items"][number];
+  first: boolean;
+}) {
+  const [title, ...rest] = item.title.split(" · ");
+  const sub = [rest.join(" · "), item.place].filter(Boolean).join(" · ");
+  const time = item.time === "night" ? "Evening" : timeLabel(item.time);
+  return (
+    <div className="flex gap-3">
+      <div className="w-12 shrink-0 pt-3.5 text-right">
+        {first && <p className="text-[13px] font-semibold leading-tight text-neutral-800">Day {index + 1}</p>}
+      </div>
+      <Link
+        href={`/event/${trip.eventId}`}
+        className="flex min-w-0 flex-1 gap-3 rounded-2xl bg-white p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.05)] transition hover:bg-neutral-50"
+      >
+        <span className={`w-1 shrink-0 self-stretch rounded-full ${index === 0 ? "bg-fuchsia-600" : "bg-orange-300"}`} aria-hidden />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[15px] font-semibold leading-snug text-neutral-900">{title}</span>
+          {(time || sub) && (
+            <span className="mt-0.5 block truncate text-[13px]">
+              {time && <span className="mr-1.5 font-semibold tabular-nums text-fuchsia-800">{time}</span>}
+              <span className="text-neutral-500">{sub}</span>
+            </span>
+          )}
+        </span>
+      </Link>
+    </div>
+  );
+}
+
+function TripStay({ stay }: { stay: string }) {
+  return (
+    <div className="flex gap-3">
+      <div className="w-12 shrink-0" />
+      <p className="truncate pl-1 text-[13px] text-neutral-500">Stay · {stay}</p>
+    </div>
   );
 }
 
@@ -510,6 +640,8 @@ interface RowProps {
   onUpdate: (updated: DigestCardData) => void;
   /** This plan is an itinerary and this day is one of its days: show that day's items. */
   tripDay?: { trip: Trip; index: number };
+  /** On a trip day, your other plans drop their color bar so the trip's items stand out. */
+  noBar?: boolean;
 }
 
 /**
@@ -538,6 +670,7 @@ function EventRowInner({
   onRemove,
   onUpdate,
   tripDay,
+  noBar,
 }: RowProps & { card: EventCard }) {
   const router = useRouter();
   const [opening, setOpening] = useState(false);
@@ -599,7 +732,7 @@ function EventRowInner({
 
   const rowBody = (
     <>
-      <span className={`w-1 shrink-0 self-stretch rounded-full ${barClass}`} aria-hidden />
+      {!noBar && <span className={`w-1 shrink-0 self-stretch rounded-full ${barClass}`} aria-hidden />}
       <div className="min-w-0 flex-1">
         {isPending && (
           <p className="mb-0.5 text-[12px] font-semibold text-fuchsia-700">{card.senderName} invited you</p>

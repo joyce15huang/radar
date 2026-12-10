@@ -100,6 +100,16 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
   const tripP = isTripEvent
     ? loadTrip(admin, id, cleanItinerary((itinRow as { itinerary?: unknown } | null)?.itinerary).length, actorId)
     : null;
+  // Tasks not done yet (none assigned, or someone on it hasn't checked it off): the Tasks tab's number.
+  const openTasksP = isTripEvent
+    ? Promise.resolve(admin.from("event_tasks").select("id, event_task_assignees(done)").eq("event_id", id)).then(({ data, error }) =>
+        error
+          ? 0
+          : ((data ?? []) as { event_task_assignees: { done: boolean }[] | null }[]).filter(
+              (t) => !(t.event_task_assignees?.length && t.event_task_assignees.every((a) => a.done)),
+            ).length,
+      )
+    : Promise.resolve(0);
 
   const myContent = (myCard?.content ?? {}) as Record<string, string | null>;
   const feePaid = myContent.feePaid === "true";
@@ -258,7 +268,7 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
 
   // Trips (migration 0053) get their own page: cover, write-up, Schedule · Bookings · Costs.
   if (tripP && eventDay && itinerary.length > 0) {
-    const trip = await tripP;
+    const [trip, openTasks] = await Promise.all([tripP, openTasksP]);
     const cover = postCover(trip.post.blocks);
     return (
       <main className="min-h-dvh bg-linen">
@@ -310,6 +320,7 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
             }
             people={people}
             tasks={<TaskSection eventId={id} canRemove={isHost} />}
+            openTasks={openTasks}
             costs={<LedgerSection eventId={id} canRemove={isHost} />}
           />
           {isHost && myCard?.id && (
