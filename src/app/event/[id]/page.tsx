@@ -24,6 +24,9 @@ import { dayInTz } from "@/lib/calendarSort";
 import { publicImageUrl } from "@/lib/storage";
 import { cleanItinerary, addDays } from "@/lib/itinerary";
 import { ItinerarySection } from "@/components/itinerary/ItinerarySection";
+import { loadTrip } from "@/lib/tripServer";
+import { postCover, postIntro, postStats } from "@/lib/trip";
+import { TripView } from "@/components/trip/TripView";
 
 interface EventRow {
   id: string;
@@ -239,6 +242,71 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
       <OpenArrow className="h-5 w-5 shrink-0 text-neutral-400" />
     </Link>
   );
+
+  // Trips (migration 0053) get their own page: cover, write-up, Schedule · Bookings · Costs.
+  const { data: tripRow } = await admin.from("events").select("is_trip").eq("id", id).maybeSingle();
+  if ((tripRow as { is_trip?: boolean } | null)?.is_trip && eventDay && itinerary.length > 0) {
+    const trip = await loadTrip(admin, id, itinerary.length);
+    const cover = postCover(trip.post.blocks);
+    return (
+      <main className="min-h-dvh bg-linen">
+        <div className="mx-auto min-h-dvh max-w-xl px-4 pb-16 pt-3 sm:px-6 sm:pt-6">
+          <div className="mb-2 flex h-12 items-center">
+            <Link
+              href="/calendar"
+              aria-label="Back to Calendar"
+              className="-ml-2 flex h-11 w-11 items-center justify-center rounded-full text-neutral-900 transition hover:bg-neutral-200/60"
+            >
+              <ChevronLeft className="h-6 w-6" strokeWidth={2.2} />
+            </Link>
+          </div>
+          <TripView
+            eventId={id}
+            title={title}
+            start={eventDay}
+            days={itinerary.length}
+            stays={trip.stays}
+            legs={trip.legs}
+            plans={trip.plans}
+            post={{
+              has: trip.post.blocks.length > 0 || !!trip.post.title,
+              title: trip.post.title,
+              by: trip.postBy,
+              minutes: postStats(trip.post.blocks).minutes,
+              cover: cover ? publicImageUrl(cover) : null,
+              intro: postIntro(trip.post.blocks),
+            }}
+            me={actorId}
+            isHost={isHost}
+            chat={chat}
+            rsvp={
+              isGuest ? (
+                <EventActions
+                  data={{
+                    cardId: myCard?.id as string | undefined,
+                    isHost,
+                    status: rsvpStatus,
+                    capacity: cap.capacity,
+                    going: cap.going,
+                    waitlistOn: cap.waitlist,
+                    waitlistCount: cap.waitlisted.length,
+                    myPosition: myWaitIdx >= 0 ? myWaitIdx + 1 : null,
+                  }}
+                />
+              ) : null
+            }
+            people={people}
+            costs={<LedgerSection eventId={id} canRemove={isHost} />}
+          />
+          {isHost && myCard?.id && (
+            <div className="mt-10">
+              <RemoveFromCalendar cardId={myCard.id as string} eventId={id} hasGuests={hasGuests} />
+            </div>
+          )}
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="min-h-dvh bg-linen">

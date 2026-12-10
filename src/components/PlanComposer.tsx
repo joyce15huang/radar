@@ -11,7 +11,7 @@ import type { FriendOption } from "@/lib/friends";
 import { DateTimeField, type DTValue } from "./DateTimeField";
 import { WhenPicker, type WhenValue } from "./WhenPicker";
 import { clientTimeZone, isoFromLocal, formatWhen, formatWhenRange, localFromIso } from "@/lib/localDateTime";
-import { ItineraryComposer } from "./itinerary/ItineraryComposer";
+import { TripComposer } from "./trip/TripComposer";
 
 const AVATAR_TONES = [
   "bg-fuchsia-700 text-white",
@@ -221,7 +221,7 @@ export function PlanComposer() {
       <div role="tablist" aria-label="Kind of plan" className="mb-5 grid grid-cols-2 rounded-full bg-neutral-200/70 p-1">
         {(
           [
-            ["day", "One day"],
+            ["day", "Event"],
             ["itinerary", "Itinerary"],
           ] as const
         ).map(([k, label]) => (
@@ -241,7 +241,7 @@ export function PlanComposer() {
       </div>
 
       {kind === "itinerary" ? (
-        <ItineraryComposer />
+        <TripComposer />
       ) : (
       <>
       <div className="flex flex-1 flex-col gap-7 pb-44 pt-1.5">
