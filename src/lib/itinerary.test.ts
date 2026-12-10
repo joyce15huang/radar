@@ -25,7 +25,7 @@ describe("itinerary helpers", () => {
       { items: [] },
     ]);
     expect(cleanItinerary("junk")).toEqual([]);
-    expect(cleanItinerary(Array.from({ length: 40 }, () => ({ items: [] }))).length).toBe(14);
+    expect(cleanItinerary(Array.from({ length: 40 }, () => ({ items: [] }))).length).toBe(30);
   });
 
   it("keeps slots and stays, slots before exact times in their part of the day", () => {
@@ -35,5 +35,11 @@ describe("itinerary helpers", () => {
     expect(d[0].items.map((i) => i.title)).toEqual(["Coffee", "Hike", "Lunch", "X"]);
     expect(d[0].items[3].time).toBeNull();
     expect(d[0].stay).toBe("Cabin");
+  });
+
+  it("keeps a trip's order as given", () => {
+    const d = cleanItinerary([{ ordered: true, items: [{ time: "17:08", title: "Arrive" }, { time: null, title: "Tacos" }, { time: "08:00", title: "Late entry" }] }]);
+    expect(d[0].items.map((i) => i.title)).toEqual(["Arrive", "Tacos", "Late entry"]);
+    expect(d[0].ordered).toBe(true);
   });
 });

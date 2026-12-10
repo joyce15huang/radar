@@ -15,6 +15,8 @@ export interface ItinDay {
   items: ItinItem[];
   /** Where you're sleeping that night. */
   stay?: string | null;
+  /** Items are already in the order to show (trips): don't re-sort them by time. */
+  ordered?: boolean;
 }
 
 const isClock = (t: unknown): t is string => typeof t === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
@@ -35,7 +37,7 @@ export interface Trip {
   days: ItinDay[];
 }
 
-export const MAX_DAYS = 14;
+export const MAX_DAYS = 30;
 export const MAX_ITEMS = 20;
 
 const clip = (v: unknown, n: number): string =>
@@ -55,8 +57,9 @@ export function cleanItinerary(raw: unknown): ItinDay[] {
           return { time, title: clip(it?.title, 80), place: clip(it?.place, 80) || null };
         })
         .filter((it) => it.title)
-        .sort((a, b) => timeSortKey(a.time).localeCompare(timeSortKey(b.time))),
+        .sort((a, b) => ((d as ItinDay | null)?.ordered === true ? 0 : timeSortKey(a.time).localeCompare(timeSortKey(b.time)))),
       ...(stay ? { stay } : {}),
+      ...((d as ItinDay | null)?.ordered === true ? { ordered: true } : {}),
     };
   });
 }
