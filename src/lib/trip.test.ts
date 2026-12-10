@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyDrop, buildSchedule, cleanPlanData, nextSlot, cleanPostDoc, parseClock, shortTime, cleanLegData, cleanPost, cleanStayData, placeStay, postStats, toItinDays, type Leg, type Stay } from "./trip";
+import { applyDrop, buildSchedule, cleanPlanData, nextPos, cleanPostDoc, parseClock, shortTime, cleanLegData, cleanPost, cleanStayData, placeStay, postStats, toItinDays, type Leg, type Stay } from "./trip";
 
 const stay = (id: string, from: number, nights: number): Stay => ({ id, name: id, url: null, image: null, site: null, from, nights, links: [], photos: [], note: null, by: "u" });
 
@@ -35,14 +35,14 @@ describe("trip", () => {
       { id: "l2", mode: "bus", title: "ADO", from: "Cancún", to: "Playa", day: 0, time: "17:00", arrive: null, myConf: null, by: "u", riders: [] },
       { id: "l1", mode: "flight", title: "UA 1234", from: "SFO", to: "CUN", day: 0, time: "07:05", arrive: null, myConf: null, by: "u", riders: [] },
     ];
-    const s = buildSchedule(4, [stay("Casa", 0, 2)], legs, [{ id: "p", title: "Diving", day: 1, endDay: 2, time: "morning", order: null, links: [], photos: [], note: null, by: "u" }]);
+    const s = buildSchedule(4, [stay("Casa", 0, 2)], legs, [{ id: "p", title: "Diving", day: 1, endDay: 2, time: "morning", pos: null, free: false, links: [], photos: [], note: null, by: "u" }]);
     expect(s[0].items.map((i) => i.id)).toEqual(["l1", "l2"]);
     expect(s[0].items[0].title).toBe("UA 1234 · SFO → CUN");
     expect(s[0].stay?.name).toBe("Casa");
     expect(s[2].stay).toBeNull();
     expect(s[2].items[0]).toMatchObject({ title: "Diving", sub: "2 of 2" });
     expect(s[3].lastDay).toBe(true);
-    expect(toItinDays(s)[1]).toEqual({ items: [{ time: "morning", title: "Diving · 1 of 2", place: null }], stay: "Casa" });
+    expect(toItinDays(s)[1]).toEqual({ items: [{ time: "morning", title: "Diving · 1 of 2", place: null }], stay: "Casa", ordered: true });
   });
   it("shows a ride leaving and arriving", () => {
     const leg = (time: string, arrive: string): Leg => ({ id: "f", mode: "flight", title: "UA 1679", from: "SFO", to: "CUN", day: 0, time, arrive, myConf: "ABC123", by: "u", riders: [] });
@@ -66,34 +66,33 @@ describe("trip", () => {
     const d = cleanPlanData({ title: "Tour", day: 0, note: "pickup 7a", links: ["https://x.com", "nope"], photos: ["bad"] }, 3);
     expect(d).toMatchObject({ note: "pickup 7a", links: ["https://x.com/"], photos: [] });
   });
-  it("starts a new row in the next block", () => {
-    expect(nextSlot(undefined)).toBe("morning");
-    expect(nextSlot({ time: "morning" })).toBe("afternoon");
-    expect(nextSlot({ time: "17:08" })).toBe("night");
-    expect(nextSlot({ time: "10:30" })).toBe("afternoon");
+  it("adds a new row right after the day's last item", () => {
+    expect(nextPos([])).toBe(540);
+    expect(nextPos([{ time: "08:45" }, { time: "17:08" }])).toBe(17 * 60 + 9);
+    expect(nextPos([{ time: null, pos: 600 }])).toBe(601);
   });
-  it("drops a time that no longer fits and joins the block", () => {
-    // In schedule order: blocks sit just before the clock times inside them.
+  it("keeps an untimed row after the item it was added under", () => {
+    const plan = (id: string, time: string | null, pos: number | null) => ({ id, title: id, day: 0, endDay: 0, time, pos, free: true, links: [], photos: [], note: null, by: "u" });
+    // "Tacos" added after the 5:08p arrival, then a 6p item added later.
+    const s = buildSchedule(1, [], [], [plan("tacos", null, 17 * 60 + 9), plan("arrive", "17:08", null), plan("bar", "18:00", null)]);
+    expect(s[0].items.map((i) => i.id)).toEqual(["arrive", "tacos", "bar"]);
+  });
+  it("drops a time that no longer fits, keeping the spot", () => {
     const day = [
-      { id: "brief", time: "morning", movable: true },
-      { id: "dive", time: "morning", movable: true },
-      { id: "nap", time: "afternoon", movable: true },
-      { id: "lunch", time: "12:30", movable: true },
-      { id: "flight", time: "18:00", movable: false },
+      { id: "brief", time: "08:00" },
+      { id: "dive", time: "10:00" },
+      { id: "nap", time: null, pos: 13 * 60 },
+      { id: "lunch", time: "12:30" },
+      { id: "flight", time: "18:00" },
     ];
-    // Lunch dragged between Briefing and Dive: 12:30p doesn't fit inside Morning.
-    expect(applyDrop(day, 3, 1)).toEqual([
-      { id: "brief", time: "morning", order: 0 },
-      { id: "lunch", time: "morning", order: 1 },
-      { id: "dive", time: "morning", order: 2 },
-      { id: "nap", time: "afternoon", order: 3 },
-    ]);
-    // Nap dragged between Briefing and Dive joins Morning.
-    expect(applyDrop(day, 2, 1).find((x) => x.id === "nap")?.time).toBe("morning");
-    // Dropped back where it was, 12:30p still fits.
-    expect(applyDrop(day, 3, 3).find((x) => x.id === "lunch")?.time).toBe("12:30");
-    // Dragged after the 6p flight: 12:30p is too early, so it becomes Evening.
-    expect(applyDrop(day, 3, 4).find((x) => x.id === "lunch")?.time).toBe("night");
+    // Lunch (12:30) dragged between 8:00 and 10:00: the time doesn't fit, so it's cleared and placed halfway.
+    expect(applyDrop(day, 3, 1)).toEqual({ id: "lunch", time: null, pos: 540 });
+    // Dropped where it still fits: the time stays.
+    expect(applyDrop(day, 3, 2)).toEqual({ id: "lunch", time: "12:30", pos: null });
+    // An untimed item dragged to the very end goes just after the last one.
+    expect(applyDrop(day, 2, 4)).toEqual({ id: "nap", time: null, pos: 18 * 60 + 1 });
+    // …and to the very top, just before the first.
+    expect(applyDrop(day, 2, 0)).toEqual({ id: "nap", time: null, pos: 479 });
   });
   it("reads typed times", () => {
     expect(parseClock("5:08p")).toBe("17:08");

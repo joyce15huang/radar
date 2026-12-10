@@ -56,8 +56,10 @@ export interface PlanItem {
   day: number;
   endDay: number;
   time: string | null;
-  /** Position among the day's untimed plans (set by dragging). */
-  order: number | null;
+  /** Where an item without a clock time sits in the day, in minutes (set where it was added or dropped). */
+  pos: number | null;
+  /** Written straight on the schedule (free text), not a booking: never listed under Bookings. */
+  free: boolean;
   links: string[];
   photos: string[];
   note: string | null;
@@ -132,7 +134,8 @@ export function cleanPlanData(raw: unknown, days: number) {
   const title = clip(r.title, 100);
   if (day === null || !title) return null;
   const endDay = int(r.endDay, day, days - 1) ?? day;
-  return { title, day, endDay, time: cleanTime(r.time), order: int(r.order, 0, 999), ...cleanExtras(r) };
+  const pos = typeof r.pos === "number" && Number.isFinite(r.pos) && r.pos >= 0 && r.pos <= 1440 ? Math.round(r.pos * 1000) / 1000 : null;
+  return { title, day, endDay, time: cleanTime(r.time), pos, free: r.free === true, ...cleanExtras(r) };
 }
 
 /**
@@ -174,7 +177,9 @@ export interface SchedItem {
   id: string;
   /** A one-day plan: can be dragged, and its time changed from the schedule. */
   movable?: boolean;
-  order?: number | null;
+  pos?: number | null;
+  /** Written on the schedule (not a booking): can be deleted from there. */
+  free?: boolean;
   /** Unique per row (a ride can show up twice: depart and arrive). */
   key: string;
   time: string | null;
@@ -243,7 +248,8 @@ export function buildSchedule(days: number, stays: Stay[], legs: Leg[], plans: P
         id: p.id,
         key: `${p.id}:${d}`,
         movable: p.endDay === p.day,
-        order: p.order,
+        pos: p.pos,
+        free: p.free,
         time: p.time,
         title: p.title,
         sub: span > 1 ? `${d - p.day + 1} of ${span}` : "",
@@ -263,6 +269,7 @@ export function toItinDays(s: SchedDay[]): ItinDay[] {
       place: null,
     })),
     ...(d.stay ? { stay: d.stay.name.slice(0, 80) } : {}),
+    ordered: true,
   }));
 }
 
@@ -386,72 +393,55 @@ export function shortTime(t: string | null): string {
   return `${((h + 11) % 12) + 1}${m ? `:${String(m).padStart(2, "0")}` : ""}${h < 12 ? "a" : "p"}`;
 }
 
-// ---------- Blocks: Morning / Afternoon / Evening ----------
+// ---------- Order within a day ----------
+// Items with a clock time sit at that time. Items without one sit where they were
+// added or dropped: a hidden position in minutes (`pos`). Older items may carry a
+// rough part of the day ("morning"…); those still show their word.
 export const SLOT_LABEL: Record<string, string> = { morning: "Morning", afternoon: "Afternoon", night: "Evening" };
-const BLOCK_START = [0, 12 * 60, 17 * 60];
-const SLOT_OF_BLOCK = ["morning", "afternoon", "night"] as const;
+const SLOT_POS: Record<string, number> = { morning: 9 * 60, afternoon: 13 * 60, night: 18 * 60 };
 const minutesOf = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+export const isClockTime = isClock;
 
-/** 0 morning, 1 afternoon, 2 evening; null for no time. */
-export function blockOf(t: string | null): number | null {
-  if (!t) return null;
-  if (isSlot(t)) return t === "morning" ? 0 : t === "afternoon" ? 1 : 2;
-  if (!isClock(t)) return null;
-  const m = minutesOf(t);
-  return m < BLOCK_START[1] ? 0 : m < BLOCK_START[2] ? 1 : 2;
-}
-export const slotOfBlock = (b: number) => SLOT_OF_BLOCK[Math.max(0, Math.min(2, b))];
-
-/**
- * Where an item sits in the day, in minutes. Clock times are themselves; a block
- * (Morning…) sits just before the clock times in it, in its own order; no time goes last.
- */
-export function schedKey(it: { time: string | null; order?: number | null }): number {
+/** Where an item sits in the day, in minutes. */
+export function schedKey(it: { time: string | null; pos?: number | null }): number {
   const t = it.time;
   if (t && isClock(t)) return minutesOf(t);
-  const b = blockOf(t);
-  const o = (it.order ?? 500) / 1000;
-  return b === null ? 3000 + o : BLOCK_START[b] - 1 + o;
+  if (typeof it.pos === "number") return it.pos;
+  if (t && SLOT_POS[t] !== undefined) return SLOT_POS[t];
+  return 24 * 60; // no time and never placed: end of the day
 }
 function stableSort<T>(a: T[], cmp: (x: T, y: T) => number): T[] {
   return a.map((v, i) => [v, i] as const).sort((x, y) => cmp(x[0], y[0]) || x[1] - y[1]).map((x) => x[0]);
 }
 
-/** The block a new row starts in: the one after the day's last item (Morning when empty). */
-export function nextSlot(last: { time: string | null } | undefined): string {
-  if (!last) return "morning";
-  const b = blockOf(last.time);
-  return slotOfBlock(b === null ? 2 : Math.min(2, b + 1));
+/** A new row goes right after the day's last item (9:00 when the day is empty). */
+export function nextPos(items: { time: string | null; pos?: number | null }[]): number {
+  if (!items.length) return 9 * 60;
+  const last = Math.max(...items.map(schedKey));
+  return last >= 1439 ? (last + 1440) / 2 : last + 1;
 }
 
 export interface DropItem {
   id: string;
   time: string | null;
-  order?: number | null;
-  movable?: boolean;
+  pos?: number | null;
 }
 /**
- * Move a plan within a day's list. If its exact time no longer fits between its
- * new neighbours, the time is dropped and it joins the block it landed in.
- * Returns the new time and order for every movable plan in the day.
+ * Move an item within a day's list. Its clock time stays if it still fits between
+ * the new neighbours; otherwise the time is cleared and it keeps the spot it was dropped in.
  */
-export function applyDrop(items: DropItem[], from: number, to: number): { id: string; time: string | null; order: number }[] {
+export function applyDrop(items: DropItem[], from: number, to: number): { id: string; time: string | null; pos: number | null } | null {
   const list = items.slice();
   const [moved] = list.splice(from, 1);
-  if (!moved) return [];
+  if (!moved) return null;
   const at = Math.max(0, Math.min(list.length, to));
-  list.splice(at, 0, moved);
   const prev = list[at - 1];
-  const next = list[at + 1];
-
-  let time = moved.time;
-  const lo = prev ? (prev.time && isClock(prev.time) ? minutesOf(prev.time) : BLOCK_START[blockOf(prev.time) ?? 2]) : -Infinity;
-  const hi = next ? (next.time && isClock(next.time) ? minutesOf(next.time) : BLOCK_START[blockOf(next.time) ?? 2]) : Infinity;
-  const fits = !!time && isClock(time) && minutesOf(time) >= lo && minutesOf(time) <= hi;
-  if (!fits) {
-    const b = prev ? blockOf(prev.time) : next ? blockOf(next.time) : 0;
-    time = slotOfBlock(b ?? 2);
-  }
-  const placed = list.map((x) => (x === moved ? { ...x, time } : x));
-  return placed.filter((x) => x.movable).map((x) => ({ id: x.id, time: x.time, order: placed.indexOf(x) }));
+  const next = list[at];
+  const lo = prev ? schedKey(prev) : null;
+  const hi = next ? schedKey(next) : null;
+  const t = moved.time && isClock(moved.time) ? minutesOf(moved.time) : null;
+  if (t !== null && (lo === null || t >= lo) && (hi === null || t <= hi)) return { id: moved.id, time: moved.time, pos: null };
+  const pos =
+    lo !== null && hi !== null ? (lo + hi) / 2 : lo !== null ? Math.min(lo + 1, (lo + 1440) / 2) : hi !== null ? Math.max(hi - 1, hi / 2) : 9 * 60;
+  return { id: moved.id, time: null, pos: Math.round(pos * 1000) / 1000 };
 }

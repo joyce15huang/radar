@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Paperclip, Ticket, X } from "lucide-react";
-import { SLOTS } from "@/lib/itinerary";
 import { shortTime, type PlanItem } from "@/lib/trip";
 import { addPlan, removeTripItem, updatePlan } from "@/app/trip-actions";
 import { ExtrasFields, type ExtrasValue } from "./Extras";
@@ -30,6 +29,8 @@ export function PlansSection({
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  // Things written straight on the schedule aren't bookings.
+  plans = plans.filter((p) => !p.free);
 
   if (readOnly) {
     if (!plans.length) return null;
@@ -148,7 +149,7 @@ function PlanForm({
   async function save() {
     setSaving(true);
     setError(null);
-    const fields = { eventId, title, day, endDay: Math.max(day, endDay), time: time || null, order: initial?.order ?? null, note: extras.note.trim() || null, links: extras.links, photos: extras.photos };
+    const fields = { eventId, title, day, endDay: Math.max(day, endDay), time: time || null, pos: initial?.pos ?? null, free: initial?.free ?? false, note: extras.note.trim() || null, links: extras.links, photos: extras.photos };
     const res = initial ? await updatePlan({ ...fields, id: initial.id }) : await addPlan(fields);
     setSaving(false);
     if (!res.ok) return setError(res.error ?? "Couldn't add it.");
@@ -172,23 +173,7 @@ function PlanForm({
         />
         <DaySelect start={start} days={days} value={Math.max(day, endDay)} onChange={setEndDay} min={day} label="Until" align="right" />
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 py-2.5">
-        {SLOTS.map((s) => (
-          <button
-            key={s}
-            type="button"
-            onClick={() => setTime(time === s ? "" : s)}
-            className={`h-8 rounded-full px-3 text-[13px] font-semibold ${
-              time === s ? "bg-neutral-900 text-white" : "border border-neutral-200 text-neutral-900"
-            }`}
-          >
-            {shortTime(s)}
-          </button>
-        ))}
-        <span className="w-28">
-          <TimeField label="Or a time" value={isClock ? time : ""} onChange={(t) => setTime(t)} />
-        </span>
-      </div>
+      <TimeField label="Time" value={isClock ? time : ""} onChange={(t) => setTime(t || (isClock ? "" : time))} />
       <ExtrasFields value={extras} onChange={setExtras} onBusy={setUploading} />
       {error && <p className="text-[13px] font-medium text-rose-700">{error}</p>}
       <div className="mt-1 flex items-center justify-end gap-4">

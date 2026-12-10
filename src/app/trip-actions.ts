@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getActor } from "@/lib/actor";
 import { createDirectEvent } from "@/app/poll-actions";
@@ -83,6 +84,14 @@ async function gate(eventId: string) {
   if (!acc.ok || !acc.isTrip) return { error: "You're not on this trip." } as const;
   return { admin, acc, actorId: actor.actorId } as const;
 }
+/** Re-draw the calendar copy after the response is sent: the person doesn't wait for it. */
+function syncLater(eventId: string, days: number) {
+  after(async () => {
+    try {
+      await syncItinerary(createAdminClient(), eventId, days);
+    } catch {}
+  });
+}
 function done(eventId: string, extra: Partial<TripResult> = {}): TripResult {
   revalidatePath(`/event/${eventId}`);
   revalidatePath("/calendar");
@@ -132,7 +141,7 @@ export async function setStay(input: {
     if (error) return { ok: false, error: error.message };
     id = row.id as string;
   }
-  await syncItinerary(admin, input.eventId, acc.days);
+  syncLater(input.eventId, acc.days);
   return done(input.eventId, { id });
 }
 
@@ -154,7 +163,7 @@ export async function restoreStays(eventId: string, before: Stay[]): Promise<Tri
       await admin.from("trip_items").insert({ event_id: eventId, kind: "stay", data, created_by: actorId });
     }
   }
-  await syncItinerary(admin, eventId, acc.days);
+  syncLater(eventId, acc.days);
   return done(eventId);
 }
 
@@ -168,7 +177,7 @@ export async function removeTripItem(eventId: string, id: string): Promise<TripR
   if (row.kind === "leg" && row.created_by !== actorId && !acc.isHost)
     return { ok: false, error: "Only whoever added it can remove it." };
   await admin.from("trip_items").delete().eq("id", id).eq("event_id", eventId);
-  await syncItinerary(admin, eventId, acc.days);
+  syncLater(eventId, acc.days);
   return done(eventId);
 }
 
@@ -197,7 +206,7 @@ export async function addLeg(input: {
     .single();
   if (error) return { ok: false, error: error.message };
   await admin.from("trip_riders").insert({ item_id: row.id, user_id: actorId });
-  await syncItinerary(admin, input.eventId, acc.days);
+  syncLater(input.eventId, acc.days);
   return done(input.eventId, { id: row.id as string });
 }
 
@@ -247,7 +256,8 @@ export async function addPlan(input: {
   day: number;
   endDay: number;
   time: string | null;
-  order?: number | null;
+  pos?: number | null;
+  free?: boolean;
   note?: string | null;
   links?: string[];
   photos?: string[];
@@ -263,7 +273,7 @@ export async function addPlan(input: {
     .select("id")
     .single();
   if (error) return { ok: false, error: error.message };
-  await syncItinerary(admin, input.eventId, acc.days);
+  syncLater(input.eventId, acc.days);
   return done(input.eventId, { id: row.id as string });
 }
 
@@ -326,7 +336,7 @@ export async function setTripDates(input: { eventId: string; start: string; end:
     const content = { ...((c.content ?? {}) as Record<string, string>), eventTime, startsAt: startsAt ?? "", endsAt: endsAt ?? "" };
     await admin.from("cards").update({ content }).eq("id", c.id);
   }
-  await syncItinerary(admin, input.eventId, days);
+  syncLater(input.eventId, days);
   return done(input.eventId);
 }
 
@@ -360,7 +370,7 @@ export async function updateLeg(input: {
   if (!data) return { ok: false, error: "Add a flight number, or where from and to." };
   const { error } = await admin.from("trip_items").update({ data }).eq("id", input.id);
   if (error) return { ok: false, error: error.message };
-  await syncItinerary(admin, input.eventId, acc.days);
+  syncLater(input.eventId, acc.days);
   return done(input.eventId);
 }
 
@@ -372,7 +382,8 @@ export async function updatePlan(input: {
   day: number;
   endDay: number;
   time: string | null;
-  order?: number | null;
+  pos?: number | null;
+  free?: boolean;
   note?: string | null;
   links?: string[];
   photos?: string[];
@@ -391,24 +402,19 @@ export async function updatePlan(input: {
     .select("id");
   if (error) return { ok: false, error: error.message };
   if (!rows?.length) return { ok: false, error: "That plan is gone." };
-  await syncItinerary(admin, input.eventId, acc.days);
+  syncLater(input.eventId, acc.days);
   return done(input.eventId);
 }
 
-/** After a drag on the schedule: each plan's new time (or block) and position. */
-export async function reorderPlans(eventId: string, updates: { id: string; time: string | null; order: number }[]): Promise<TripResult> {
+/** After a drag on the schedule (or a time cleared): the item's new time and hidden position. */
+export async function movePlan(eventId: string, move: { id: string; time: string | null; pos: number | null }): Promise<TripResult> {
   const g = await gate(eventId);
   if ("error" in g) return { ok: false, error: g.error };
   const { admin, acc } = g;
-  const ids = updates.slice(0, 100).map((u) => u.id);
-  if (!ids.length) return done(eventId);
-  const { data: rows } = await admin.from("trip_items").select("id, data").eq("event_id", eventId).eq("kind", "plan").in("id", ids);
-  for (const r of rows ?? []) {
-    const u = updates.find((x) => x.id === r.id);
-    if (!u) continue;
-    const data = cleanPlanData({ ...((r.data ?? {}) as Record<string, unknown>), time: u.time, order: u.order }, acc.days);
-    if (data) await admin.from("trip_items").update({ data }).eq("id", r.id);
-  }
-  await syncItinerary(admin, eventId, acc.days);
+  const { data: r } = await admin.from("trip_items").select("id, data").eq("id", move.id).eq("event_id", eventId).eq("kind", "plan").maybeSingle();
+  if (!r) return { ok: false, error: "That's gone." };
+  const data = cleanPlanData({ ...((r.data ?? {}) as Record<string, unknown>), time: move.time, pos: move.pos }, acc.days);
+  if (data) await admin.from("trip_items").update({ data }).eq("id", r.id);
+  syncLater(eventId, acc.days);
   return done(eventId);
 }

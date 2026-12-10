@@ -60,13 +60,32 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
   const { actorId } = actor;
 
   const admin = createAdminClient();
-  const { data: evData } = await admin
-    .from("events")
-    .select(
-      "id, creator_id, title, event_time, location, note, summary, source_url, starts_at, fee_cents, payment_link, venmo_id, zelle_id, allow_reinvite, modules",
-    )
-    .eq("id", id)
-    .maybeSingle();
+  // Everything that only needs the event id starts at once (one round trip, not six).
+  const [{ data: evData }, { data: myCard }, cap, team, tz, { data: itinRow }, { data: tripRow }] = await Promise.all([
+    admin
+      .from("events")
+      .select(
+        "id, creator_id, title, event_time, location, note, summary, source_url, starts_at, fee_cents, payment_link, venmo_id, zelle_id, allow_reinvite, modules",
+      )
+      .eq("id", id)
+      .maybeSingle(),
+    admin
+      .from("cards")
+      .select("id, status, content")
+      .eq("event_id", id)
+      .eq("user_id", actorId)
+      .eq("type", "social_invite")
+      .order("created_at", { ascending: true })
+      .limit(1)
+      .maybeSingle(),
+    capInfo(admin, id),
+    getGameHeadcount(id),
+    serverTimeZone(),
+    // Itinerary (before migration 0047 the column doesn't exist: no itinerary).
+    admin.from("events").select("itinerary").eq("id", id).maybeSingle(),
+    // Trips (before migration 0053 the column doesn't exist: not a trip).
+    admin.from("events").select("is_trip").eq("id", id).maybeSingle(),
+  ]);
   const ev = (evData as EventRow) ?? null;
   if (!ev) notFound();
 
@@ -74,16 +93,13 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
 
   // Authorize: host, or someone who holds an invite card for this event.
   // (Only the invite card — "details updated" / nudge notes share the event_id.)
-  const { data: myCard } = await admin
-    .from("cards")
-    .select("id, status, content")
-    .eq("event_id", id)
-    .eq("user_id", actorId)
-    .eq("type", "social_invite")
-    .order("created_at", { ascending: true })
-    .limit(1)
-    .maybeSingle();
   if (!isHost && !myCard) notFound();
+
+  // A trip's pieces start loading now, alongside the rest of the page.
+  const isTripEvent = !!(tripRow as { is_trip?: boolean } | null)?.is_trip;
+  const tripP = isTripEvent
+    ? loadTrip(admin, id, cleanItinerary((itinRow as { itinerary?: unknown } | null)?.itinerary).length, actorId)
+    : null;
 
   const myContent = (myCard?.content ?? {}) as Record<string, string | null>;
   const feePaid = myContent.feePaid === "true";
@@ -94,9 +110,7 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
   const isGuest = !isHost && !!myCard;
   const allowReinvite = ev.allow_reinvite ?? false;
   // Guest limit + waitlist (no limit until migration 0041 runs).
-  const cap = await capInfo(admin, id);
   // Team game/practice: In/Maybe/Out + headcount replace the RSVP and guest list.
-  const team = await getGameHeadcount(id);
   const myWaitIdx = myCard ? cap.waitlisted.findIndex((w) => w.cardId === myCard.id) : -1;
   const rsvpStatus: "accepted" | "pending" | "waitlisted" | "none" =
     myCard?.status === "accepted"
@@ -126,11 +140,9 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
 
   // Before the event the page is for planning; once its day has passed it
   // leads with photos and settling up, and tucks the plan away.
-  const tz = await serverTimeZone();
   const eventDay = ev.starts_at ? dayInTz(ev.starts_at, tz) : null;
   const today = dayInTz(Date.now(), tz);
   // Itinerary (before migration 0047 the column doesn't exist: no itinerary).
-  const { data: itinRow } = await admin.from("events").select("itinerary").eq("id", id).maybeSingle();
   const itinerary = cleanItinerary((itinRow as { itinerary?: unknown } | null)?.itinerary);
   // A trip stays "upcoming" until its last day has passed.
   const lastDay = eventDay && itinerary.length > 1 ? addDays(eventDay, itinerary.length - 1) : eventDay;
@@ -143,7 +155,7 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
   // Photos = posts linked to this event, from anyone on it.
   let photos: ViewerPhoto[] = [];
   let photoPeople = 0;
-  if (isPast) {
+  if (isPast && !isTripEvent) {
     const { data: postRows } = await admin
       .from("posts")
       .select("id, author_id, image_path, image_paths, created_at")
@@ -245,9 +257,8 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
   );
 
   // Trips (migration 0053) get their own page: cover, write-up, Schedule · Bookings · Costs.
-  const { data: tripRow } = await admin.from("events").select("is_trip").eq("id", id).maybeSingle();
-  if ((tripRow as { is_trip?: boolean } | null)?.is_trip && eventDay && itinerary.length > 0) {
-    const trip = await loadTrip(admin, id, itinerary.length, actorId);
+  if (tripP && eventDay && itinerary.length > 0) {
+    const trip = await tripP;
     const cover = postCover(trip.post.blocks);
     return (
       <main className="min-h-dvh bg-linen">
