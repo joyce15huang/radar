@@ -42,10 +42,9 @@ export function TripComposer() {
           <input
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="Cozumel + Cancún"
             maxLength={120}
             autoFocus
-            className="mt-1 w-full bg-transparent text-[30px] font-bold leading-tight tracking-tight text-neutral-900 outline-none placeholder:text-neutral-300"
+            className="mt-1 w-full bg-transparent text-[30px] font-bold leading-tight tracking-tight text-neutral-900 outline-none"
           />
         </label>
         <div className="grid grid-cols-2 gap-2">
@@ -74,10 +73,6 @@ export function TripComposer() {
             />
           </label>
         </div>
-        <p className="text-[14px] leading-relaxed text-neutral-500">
-          Next you&rsquo;ll fill in where you&rsquo;re staying each night, how everyone gets there, and the plans. Anyone you
-          invite can add their own flights.
-        </p>
       </div>
 
       <footer className="fixed inset-x-0 bottom-0 z-30 bg-gradient-to-t from-linen via-linen to-linen/0 pt-6">

@@ -255,9 +255,8 @@ export function PostEditor({ eventId, tripTitle, initial }: { eventId: string; t
           }}
           rows={1}
           maxLength={120}
-          placeholder="Title"
           aria-label="Title"
-          className="mt-3 w-full resize-none bg-transparent text-[28px] font-bold leading-tight tracking-tight text-neutral-900 outline-none [field-sizing:content] placeholder:text-neutral-300"
+          className="mt-3 w-full resize-none bg-transparent text-[28px] font-bold leading-tight tracking-tight text-neutral-900 outline-none [field-sizing:content]"
         />
 
         <div
@@ -273,7 +272,7 @@ export function PostEditor({ eventId, tripTitle, initial }: { eventId: string; t
             e.preventDefault();
             document.execCommand("insertText", false, e.clipboardData.getData("text/plain"));
           }}
-          className={`${PROSE} mt-2 min-h-[50vh] outline-none [&>*:first-child]:mt-0 [&_figcaption:empty]:before:text-neutral-400 [&_figcaption:empty]:before:content-['Add_a_caption']`}
+          className={`${PROSE} mt-2 min-h-[50vh] outline-none [&>*:first-child]:mt-0`}
         />
       </div>
 

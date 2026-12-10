@@ -15,6 +15,8 @@ export interface TaskAssignee {
 export interface EventTask {
   id: string;
   title: string;
+  /** Optional details (may contain links). Needs migration 0054. */
+  note: string | null;
   createdBy: string;
   /** The active persona created this task. */
   isMine: boolean;

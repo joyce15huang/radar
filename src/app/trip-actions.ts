@@ -7,6 +7,7 @@ import { createDirectEvent } from "@/app/poll-actions";
 import { isoFromLocal } from "@/lib/localDateTime";
 import { addDays, isYmd, tripLabel } from "@/lib/itinerary";
 import {
+  cleanConfs,
   cleanLegData,
   cleanPlanData,
   cleanPostDoc,
@@ -181,11 +182,13 @@ export async function addLeg(input: {
   day: number;
   time: string | null;
   arrive?: string | null;
+  conf?: string | null;
 }): Promise<TripResult> {
   const g = await gate(input.eventId);
   if ("error" in g) return { ok: false, error: g.error };
   const { admin, acc, actorId } = g;
-  const data = cleanLegData(input, acc.days);
+  const conf = String(input.conf ?? "").trim().slice(0, 40);
+  const data = cleanLegData({ ...input, confs: conf ? { [actorId]: conf } : {} }, acc.days);
   if (!data) return { ok: false, error: "Add a flight number, or where from and to." };
   const { data: row, error } = await admin
     .from("trip_items")
@@ -206,8 +209,34 @@ export async function toggleRide(eventId: string, legId: string): Promise<TripRe
   const { data: leg } = await admin.from("trip_items").select("id").eq("id", legId).eq("event_id", eventId).eq("kind", "leg").maybeSingle();
   if (!leg) return { ok: false, error: "That ride is gone." };
   const { data: mine } = await admin.from("trip_riders").select("item_id").eq("item_id", legId).eq("user_id", actorId).maybeSingle();
-  if (mine) await admin.from("trip_riders").delete().eq("item_id", legId).eq("user_id", actorId);
-  else await admin.from("trip_riders").insert({ item_id: legId, user_id: actorId });
+  if (mine) {
+    await admin.from("trip_riders").delete().eq("item_id", legId).eq("user_id", actorId);
+    await writeConf(admin, legId, actorId, "");
+  } else await admin.from("trip_riders").insert({ item_id: legId, user_id: actorId });
+  return done(eventId);
+}
+
+type AdminClient = ReturnType<typeof createAdminClient>;
+async function writeConf(admin: AdminClient, legId: string, who: string, conf: string) {
+  const { data: row } = await admin.from("trip_items").select("data").eq("id", legId).maybeSingle();
+  if (!row) return;
+  const data = { ...((row.data ?? {}) as Record<string, unknown>) };
+  const confs = cleanConfs(data.confs);
+  if (conf) confs[who] = conf;
+  else delete confs[who];
+  await admin.from("trip_items").update({ data: { ...data, confs } }).eq("id", legId);
+}
+
+/** Your own confirmation number for a ride you're on. Only you see it. */
+export async function setRideConf(eventId: string, legId: string, conf: string): Promise<TripResult> {
+  const g = await gate(eventId);
+  if ("error" in g) return { ok: false, error: g.error };
+  const { admin, actorId } = g;
+  const { data: leg } = await admin.from("trip_items").select("id").eq("id", legId).eq("event_id", eventId).eq("kind", "leg").maybeSingle();
+  if (!leg) return { ok: false, error: "That ride is gone." };
+  const { data: mine } = await admin.from("trip_riders").select("item_id").eq("item_id", legId).eq("user_id", actorId).maybeSingle();
+  if (!mine) return { ok: false, error: "Tap +1 first to join this ride." };
+  await writeConf(admin, legId, actorId, String(conf ?? "").trim().slice(0, 40));
   return done(eventId);
 }
 
@@ -218,6 +247,10 @@ export async function addPlan(input: {
   day: number;
   endDay: number;
   time: string | null;
+  order?: number | null;
+  note?: string | null;
+  links?: string[];
+  photos?: string[];
 }): Promise<TripResult> {
   const g = await gate(input.eventId);
   if ("error" in g) return { ok: false, error: g.error };
@@ -295,4 +328,87 @@ export async function setTripDates(input: { eventId: string; start: string; end:
   }
   await syncItinerary(admin, input.eventId, days);
   return done(input.eventId);
+}
+
+// ---------- Editing ----------
+/** Change a ride. Whoever added it (or the host) can; everyone's confirmation numbers are kept. */
+export async function updateLeg(input: {
+  eventId: string;
+  id: string;
+  mode: string;
+  title: string;
+  from: string;
+  to: string;
+  day: number;
+  time: string | null;
+  arrive?: string | null;
+}): Promise<TripResult> {
+  const g = await gate(input.eventId);
+  if ("error" in g) return { ok: false, error: g.error };
+  const { admin, acc, actorId } = g;
+  const { data: row } = await admin
+    .from("trip_items")
+    .select("created_by, data")
+    .eq("id", input.id)
+    .eq("event_id", input.eventId)
+    .eq("kind", "leg")
+    .maybeSingle();
+  if (!row) return { ok: false, error: "That ride is gone." };
+  if (row.created_by !== actorId && !acc.isHost) return { ok: false, error: "Only whoever added it can change it." };
+  const confs = cleanConfs(((row.data ?? {}) as Record<string, unknown>).confs);
+  const data = cleanLegData({ ...input, confs }, acc.days);
+  if (!data) return { ok: false, error: "Add a flight number, or where from and to." };
+  const { error } = await admin.from("trip_items").update({ data }).eq("id", input.id);
+  if (error) return { ok: false, error: error.message };
+  await syncItinerary(admin, input.eventId, acc.days);
+  return done(input.eventId);
+}
+
+/** Change a plan or tour (anyone on the trip): title, days, time, notes, links, screenshots. */
+export async function updatePlan(input: {
+  eventId: string;
+  id: string;
+  title: string;
+  day: number;
+  endDay: number;
+  time: string | null;
+  order?: number | null;
+  note?: string | null;
+  links?: string[];
+  photos?: string[];
+}): Promise<TripResult> {
+  const g = await gate(input.eventId);
+  if ("error" in g) return { ok: false, error: g.error };
+  const { admin, acc } = g;
+  const data = cleanPlanData(input, acc.days);
+  if (!data) return { ok: false, error: "Name the plan and pick a day." };
+  const { data: rows, error } = await admin
+    .from("trip_items")
+    .update({ data })
+    .eq("id", input.id)
+    .eq("event_id", input.eventId)
+    .eq("kind", "plan")
+    .select("id");
+  if (error) return { ok: false, error: error.message };
+  if (!rows?.length) return { ok: false, error: "That plan is gone." };
+  await syncItinerary(admin, input.eventId, acc.days);
+  return done(input.eventId);
+}
+
+/** After a drag on the schedule: each plan's new time (or block) and position. */
+export async function reorderPlans(eventId: string, updates: { id: string; time: string | null; order: number }[]): Promise<TripResult> {
+  const g = await gate(eventId);
+  if ("error" in g) return { ok: false, error: g.error };
+  const { admin, acc } = g;
+  const ids = updates.slice(0, 100).map((u) => u.id);
+  if (!ids.length) return done(eventId);
+  const { data: rows } = await admin.from("trip_items").select("id, data").eq("event_id", eventId).eq("kind", "plan").in("id", ids);
+  for (const r of rows ?? []) {
+    const u = updates.find((x) => x.id === r.id);
+    if (!u) continue;
+    const data = cleanPlanData({ ...((r.data ?? {}) as Record<string, unknown>), time: u.time, order: u.order }, acc.days);
+    if (data) await admin.from("trip_items").update({ data }).eq("id", r.id);
+  }
+  await syncItinerary(admin, eventId, acc.days);
+  return done(eventId);
 }

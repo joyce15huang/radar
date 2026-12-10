@@ -6,10 +6,11 @@ import { useRouter } from "next/navigation";
 import { BedDouble, ChevronRight, Loader2, PenLine, Ticket } from "lucide-react";
 import { clientTimeZone } from "@/lib/localDateTime";
 import { addDays, tripLabel } from "@/lib/itinerary";
-import { buildSchedule, shortTime, type Leg, type PlanItem, type Stay } from "@/lib/trip";
+import { buildSchedule, type Leg, type PlanItem, type Stay } from "@/lib/trip";
 import { setTripDates } from "@/app/trip-actions";
 import { CARD, dayOf, Faces, MODE_ICON } from "./bits";
-import { StaysGrid } from "./StaysGrid";
+import { StaysGrid, StaysList, StayView } from "./StaysGrid";
+import { labelAt, ScheduleEdit } from "./ScheduleEdit";
 import { RidesSection } from "./RidesSection";
 import { PlansSection } from "./PlansSection";
 
@@ -22,9 +23,12 @@ export interface PostCard {
   intro: string;
 }
 
-type Tab = "schedule" | "bookings" | "tasks" | "costs";
+type Tab = "schedule" | "itinerary" | "bookings" | "costs";
 
-/** A trip's page: cover + intro from the write-up, then Schedule · Bookings · Costs. */
+/**
+ * A trip's page. View mode by default: tasks first (things to do before), then
+ * Schedule · Itinerary · Bookings · Costs. Edit turns on the editors.
+ */
 export function TripView({
   eventId,
   title,
@@ -34,6 +38,7 @@ export function TripView({
   legs,
   plans,
   post,
+  postBody,
   me,
   isHost,
   chat,
@@ -50,6 +55,8 @@ export function TripView({
   legs: Leg[];
   plans: PlanItem[];
   post: PostCard;
+  /** The write-up, rendered on the server (only when there is one). */
+  postBody: React.ReactNode;
   me: string;
   isHost: boolean;
   chat: React.ReactNode;
@@ -58,75 +65,93 @@ export function TripView({
   tasks: React.ReactNode;
   costs: React.ReactNode;
 }) {
-  // A fresh trip opens on Bookings, where the filling-in happens.
-  const empty = stays.length + legs.length + plans.length === 0;
+  // A fresh trip opens in edit mode, where the filling-in happens.
+  const empty = stays.length + legs.length + plans.length === 0 && !post.has;
+  const [editing, setEditing] = useState(empty);
   const [tab, setTab] = useState<Tab>(empty ? "bookings" : "schedule");
+  const [editStay, setEditStay] = useState<string | null>(null);
+
+  const tabs: [Tab, string][] = editing
+    ? [
+        ["schedule", "Schedule"],
+        ["bookings", "Bookings"],
+      ]
+    : [
+        ["schedule", "Schedule"],
+        ...(post.has ? ([["itinerary", "Itinerary"]] as [Tab, string][]) : []),
+        ["bookings", "Bookings"],
+        ["costs", "Costs"],
+      ];
+  const shown: Tab = tabs.some(([k]) => k === tab) ? tab : "schedule";
+
+  const header = (
+    <header>
+      {!editing && post.cover && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={post.cover} alt="" className="mb-4 aspect-[16/9] w-full rounded-2xl object-cover" />
+      )}
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[12px] font-bold uppercase tracking-[0.06em] text-fuchsia-800">
+            Trip · {days} {days === 1 ? "day" : "days"}
+          </p>
+          <h1 className="text-[28px] font-bold leading-tight tracking-tight text-neutral-900">{title}</h1>
+          <p className="text-[14px] text-neutral-500">{tripLabel(start, days)}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setEditing(!editing);
+            setEditStay(null);
+          }}
+          className={`mt-1 shrink-0 rounded-full px-4 py-1.5 text-[14px] font-bold ${
+            editing ? "bg-neutral-900 text-white" : "border border-neutral-200 text-neutral-900"
+          }`}
+        >
+          {editing ? "Done" : "Edit"}
+        </button>
+      </div>
+      {!editing && post.intro && <p className="mt-3 text-[16px] leading-relaxed text-neutral-900">{post.intro}</p>}
+    </header>
+  );
 
   return (
     <div className="space-y-5">
-      <header>
-        {post.cover && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={post.cover} alt="" className="mb-4 aspect-[16/9] w-full rounded-2xl object-cover" />
-        )}
-        <p className="text-[12px] font-bold uppercase tracking-[0.06em] text-fuchsia-800">
-          Trip · {days} {days === 1 ? "day" : "days"}
-        </p>
-        <h1 className="text-[28px] font-bold leading-tight tracking-tight text-neutral-900">{title}</h1>
-        <p className="text-[14px] text-neutral-500">{tripLabel(start, days)}</p>
-        {post.intro && <p className="mt-3 text-[16px] leading-relaxed text-neutral-900">{post.intro}</p>}
-      </header>
+      {header}
 
-      {rsvp}
-
-      <Link href={`/event/${eventId}/itinerary${post.has ? "" : "/edit"}`} className={`${CARD} flex overflow-hidden`}>
-        {post.has && post.cover ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={post.cover} alt="" className="w-24 shrink-0 object-cover" />
-        ) : (
-          <span className="flex w-16 shrink-0 items-center justify-center bg-[#F6EFE8]">
-            <PenLine className="h-5 w-5 text-neutral-500" />
+      {editing ? (
+        <Link href={`/event/${eventId}/itinerary/edit`} className={`${CARD} flex items-center gap-3 px-3.5 py-3`}>
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[#F6EFE8]">
+            <PenLine className="h-[18px] w-[18px] text-neutral-600" />
           </span>
-        )}
-        <span className="min-w-0 flex-1 px-3.5 py-3">
-          <span className="block text-[12px] font-bold uppercase tracking-[0.05em] text-fuchsia-800">Itinerary</span>
-          {post.has ? (
-            <>
-              <span className="mt-0.5 block truncate text-[16px] font-bold text-neutral-900">{post.title || "How the trip goes"}</span>
-              <span className="block text-[13px] text-neutral-500">
-                {[post.by && `By ${post.by}`, `${post.minutes} min read`].filter(Boolean).join(" · ")}
-              </span>
-            </>
-          ) : (
-            <>
-              <span className="mt-0.5 block text-[16px] font-bold text-neutral-900">Write it up</span>
-              <span className="block text-[13px] text-neutral-500">How the trip goes, in your words, with photos</span>
-            </>
-          )}
-        </span>
-        <ChevronRight className="mr-3 h-5 w-5 shrink-0 self-center text-neutral-400" />
-      </Link>
-
-      {chat}
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-bold text-neutral-900">{post.has ? "Edit the write-up" : "Write it up"}</span>
+            {post.has && post.title && <span className="block truncate text-[13px] text-neutral-500">{post.title}</span>}
+          </span>
+          <ChevronRight className="h-5 w-5 shrink-0 text-neutral-400" />
+        </Link>
+      ) : (
+        <>
+          {rsvp}
+          {chat}
+          {tasks}
+        </>
+      )}
 
       <div>
         <div role="tablist" className="flex gap-5 border-b border-neutral-200">
-          {(
-            [
-              ["schedule", "Schedule"],
-              ["bookings", "Bookings"],
-              ["tasks", "Tasks"],
-              ["costs", "Costs"],
-            ] as const
-          ).map(([k, label]) => (
+          {tabs.map(([k, label]) => (
             <button
               key={k}
               role="tab"
               type="button"
-              aria-selected={tab === k}
-              onClick={() => setTab(k)}
+              aria-selected={shown === k}
+              onClick={() => {
+                setTab(k);
+                setEditStay(null);
+              }}
               className={`-mb-px border-b-2 py-2 text-[15px] ${
-                tab === k ? "border-neutral-900 font-bold text-neutral-900" : "border-transparent font-semibold text-neutral-500"
+                shown === k ? "border-neutral-900 font-bold text-neutral-900" : "border-transparent font-semibold text-neutral-500"
               }`}
             >
               {label}
@@ -135,21 +160,61 @@ export function TripView({
         </div>
 
         <div className="pt-4">
-          {tab === "schedule" && <Schedule start={start} days={days} stays={stays} legs={legs} plans={plans} onFill={() => setTab("bookings")} />}
-          {tab === "bookings" && (
-            <div className="space-y-6">
-              {isHost && <DatesRow eventId={eventId} start={start} days={days} />}
-              <StaysGrid eventId={eventId} start={start} days={days} stays={stays} />
-              <RidesSection eventId={eventId} start={start} days={days} legs={legs} me={me} isHost={isHost} />
-              <PlansSection eventId={eventId} start={start} days={days} plans={plans} />
-            </div>
+          {shown === "schedule" &&
+            (editing ? (
+              <ScheduleEdit eventId={eventId} start={start} days={days} stays={stays} legs={legs} plans={plans} />
+            ) : (
+              <Schedule
+                start={start}
+                days={days}
+                stays={stays}
+                legs={legs}
+                plans={plans}
+                onEditStay={(id) => {
+                  setEditing(true);
+                  setEditStay(id);
+                  setTab("bookings");
+                }}
+              />
+            ))}
+          {shown === "itinerary" && (
+            <article>
+              <h2 className="text-[24px] font-bold leading-tight tracking-tight text-neutral-900">{post.title || "How the trip goes"}</h2>
+              <p className="mt-1 text-[13px] text-neutral-500">
+                {[post.by && `By ${post.by}`, `${post.minutes} min read`].filter(Boolean).join(" · ")}
+              </p>
+              <div className="mt-3">{postBody}</div>
+            </article>
           )}
-          {tab === "tasks" && tasks}
-          {tab === "costs" && costs}
+          {shown === "bookings" &&
+            (editing ? (
+              <div className="space-y-6">
+                {isHost && <DatesRow eventId={eventId} start={start} days={days} />}
+                <StaysGrid key={editStay ?? "grid"} eventId={eventId} start={start} days={days} stays={stays} editId={editStay} />
+                <RidesSection eventId={eventId} start={start} days={days} legs={legs} me={me} isHost={isHost} />
+                <PlansSection eventId={eventId} start={start} days={days} plans={plans} />
+              </div>
+            ) : (
+              <div className="space-y-6">
+                <StaysList
+                  start={start}
+                  days={days}
+                  stays={stays}
+                  onEdit={(id) => {
+                    setEditing(true);
+                    setEditStay(id);
+                  }}
+                />
+                <RidesSection eventId={eventId} start={start} days={days} legs={legs} me={me} isHost={isHost} readOnly />
+                <PlansSection eventId={eventId} start={start} days={days} plans={plans} readOnly />
+                {stays.length + legs.length + plans.length === 0 && <p className="text-[14px] text-neutral-400">Nothing booked yet.</p>}
+              </div>
+            ))}
+          {shown === "costs" && costs}
         </div>
       </div>
 
-      {people}
+      {!editing && people}
     </div>
   );
 }
@@ -160,16 +225,17 @@ function Schedule({
   stays,
   legs,
   plans,
-  onFill,
+  onEditStay,
 }: {
   start: string;
   days: number;
   stays: Stay[];
   legs: Leg[];
   plans: PlanItem[];
-  onFill: () => void;
+  onEditStay: (id: string) => void;
 }) {
   const sched = buildSchedule(days, stays, legs, plans);
+  const [viewing, setViewing] = useState<Stay | null>(null);
   return (
     <div className="space-y-4">
       {sched.map((d, i) => (
@@ -178,41 +244,53 @@ function Schedule({
             Day {i + 1} <span className="font-semibold text-neutral-500">· {dayOf(start, i)}</span>
           </h4>
           <div className={`${CARD} px-3.5 pb-2.5 pt-1.5`}>
-            {d.items.length === 0 ? (
+            {d.items.length === 0 && !d.stay ? (
               <p className="py-2 text-[14px] text-neutral-400">Free day</p>
             ) : (
-              d.items.map((it) => {
+              d.items.map((it, idx) => {
                 const Icon = it.kind === "leg" && it.mode ? MODE_ICON[it.mode] : Ticket;
                 return (
                   <div key={it.key} className="flex items-start gap-2.5 py-2">
-                    <span className="w-[68px] shrink-0 pt-0.5 text-[13px] font-bold text-fuchsia-800">{shortTime(it.time)}</span>
+                    <span className="w-[68px] shrink-0 pt-0.5 text-[13px] font-bold text-fuchsia-800">{labelAt(d.items, idx)}</span>
                     <Icon className="mt-0.5 h-[18px] w-[18px] shrink-0 text-fuchsia-800" strokeWidth={1.9} />
                     <span className="min-w-0 flex-1">
                       <span className="block text-[15px] text-neutral-900">{it.title}</span>
                       {it.sub && <span className="block text-[13px] text-neutral-500">{it.sub}</span>}
+                      {it.conf && <span className="mt-0.5 inline-block rounded-md bg-[#F6EFE8] px-1.5 py-0.5 text-[12px] font-bold tracking-wide text-neutral-700">Conf {it.conf}</span>}
                     </span>
                     {it.riders && <Faces people={it.riders} size={20} />}
                   </div>
                 );
               })
             )}
-            {!d.lastDay && (
-              <div className="mt-1 flex items-center gap-2 border-t border-dashed border-neutral-200 pt-2 text-[13px] text-neutral-500">
-                <BedDouble className="h-4 w-4 shrink-0" strokeWidth={1.9} />
-                {d.stay ? (
-                  <span className="truncate">
-                    Night at <b className="font-semibold text-neutral-900">{d.stay.name}</b>
-                  </span>
-                ) : (
-                  <button type="button" onClick={onFill} className="text-neutral-400 underline decoration-dotted underline-offset-2">
-                    No stay yet
-                  </button>
-                )}
-              </div>
+            {/* Where people sleep: always the last row of the day. */}
+            {d.stay && (
+              <button
+                type="button"
+                onClick={() => setViewing(d.stay)}
+                aria-label={`Stay: ${d.stay.name}`}
+                className="flex w-full items-start gap-2.5 py-2 text-left"
+              >
+                <span className="w-[68px] shrink-0 pt-0.5 text-[13px] font-bold text-fuchsia-800">Stay</span>
+                <BedDouble className="mt-0.5 h-[18px] w-[18px] shrink-0 text-fuchsia-800" strokeWidth={1.9} />
+                <span className="min-w-0 flex-1 truncate text-[15px] text-neutral-900">{d.stay.name}</span>
+              </button>
             )}
           </div>
         </div>
       ))}
+      {viewing && (
+        <StayView
+          stay={viewing}
+          start={start}
+          onClose={() => setViewing(null)}
+          onEdit={() => {
+            const id = viewing.id;
+            setViewing(null);
+            onEditStay(id);
+          }}
+        />
+      )}
     </div>
   );
 }

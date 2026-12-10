@@ -45,6 +45,8 @@ export interface Leg {
   time: string | null;
   /** Arrives (HH:MM). Earlier than the departure means the next day. */
   arrive: string | null;
+  /** The viewer's own confirmation number for this ride (each person books their own seat). */
+  myConf: string | null;
   by: string;
   riders: Person[];
 }
@@ -54,6 +56,11 @@ export interface PlanItem {
   day: number;
   endDay: number;
   time: string | null;
+  /** Position among the day's untimed plans (set by dragging). */
+  order: number | null;
+  links: string[];
+  photos: string[];
+  note: string | null;
   by: string;
 }
 
@@ -76,6 +83,16 @@ export const httpUrl = (u: unknown): string | null => {
   }
 };
 
+/** Notes, extra links and screenshots: shared by stays and plans. */
+export function cleanExtras(r: Record<string, unknown>): { links: string[]; photos: string[]; note: string | null } {
+  const links = Array.isArray(r.links) ? [...new Set(r.links.map(httpUrl).filter((u): u is string => !!u))].slice(0, 8) : [];
+  const photos = Array.isArray(r.photos)
+    ? [...new Set(r.photos.filter((x): x is string => typeof x === "string" && PATH_RE.test(x)))].slice(0, 8)
+    : [];
+  const note = typeof r.note === "string" ? r.note.replace(/[\u0000-\u0008\u000b-\u001f]/g, "").trim().slice(0, 500) || null : null;
+  return { links, photos, note };
+}
+
 /** Stored shapes (trip_items.data), validated against the trip's length. */
 export function cleanStayData(raw: unknown, days: number) {
   const r = (raw ?? {}) as Record<string, unknown>;
@@ -84,12 +101,7 @@ export function cleanStayData(raw: unknown, days: number) {
   const name = clip(r.name, 100);
   if (from === null || !name) return null;
   const n = int(r.nights, 1, nights - from) ?? 1;
-  const links = Array.isArray(r.links) ? [...new Set(r.links.map(httpUrl).filter((u): u is string => !!u))].slice(0, 8) : [];
-  const photos = Array.isArray(r.photos)
-    ? [...new Set(r.photos.filter((x): x is string => typeof x === "string" && PATH_RE.test(x)))].slice(0, 8)
-    : [];
-  const note = typeof r.note === "string" ? r.note.replace(/[\u0000-\u0008\u000b-\u001f]/g, "").trim().slice(0, 500) || null : null;
-  return { name, url: httpUrl(r.url), image: httpUrl(r.image), site: clip(r.site, 60) || null, from, nights: n, links, photos, note };
+  return { name, url: httpUrl(r.url), image: httpUrl(r.image), site: clip(r.site, 60) || null, from, nights: n, ...cleanExtras(r) };
 }
 export function cleanLegData(raw: unknown, days: number) {
   const r = (raw ?? {}) as Record<string, unknown>;
@@ -101,15 +113,26 @@ export function cleanLegData(raw: unknown, days: number) {
   if (day === null || (!title && !from && !to)) return null;
   const time = isClock(r.time) ? (r.time as string) : null;
   const arrive = isClock(r.arrive) ? (r.arrive as string) : null;
-  return { mode, title, from, to, day, time, arrive };
+  return { mode, title, from, to, day, time, arrive, confs: cleanConfs(r.confs) };
 }
+/** Confirmation numbers by person: { "<profile id>": "ABC123" }. */
+export function cleanConfs(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(0, 50)) {
+    const conf = clip(v, 40);
+    if (/^[0-9a-f-]{36}$/.test(k) && conf) out[k] = conf;
+  }
+  return out;
+}
+
 export function cleanPlanData(raw: unknown, days: number) {
   const r = (raw ?? {}) as Record<string, unknown>;
   const day = int(r.day, 0, days - 1);
   const title = clip(r.title, 100);
   if (day === null || !title) return null;
   const endDay = int(r.endDay, day, days - 1) ?? day;
-  return { title, day, endDay, time: cleanTime(r.time) };
+  return { title, day, endDay, time: cleanTime(r.time), order: int(r.order, 0, 999), ...cleanExtras(r) };
 }
 
 /**
@@ -149,6 +172,9 @@ export function placeStay<T extends { id: string; from: number; nights: number }
 export interface SchedItem {
   kind: "leg" | "plan";
   id: string;
+  /** A one-day plan: can be dragged, and its time changed from the schedule. */
+  movable?: boolean;
+  order?: number | null;
   /** Unique per row (a ride can show up twice: depart and arrive). */
   key: string;
   time: string | null;
@@ -156,6 +182,8 @@ export interface SchedItem {
   sub: string;
   mode?: Mode;
   riders?: Person[];
+  /** The viewer's confirmation number, on a ride's first row. */
+  conf?: string;
 }
 export interface SchedDay {
   items: SchedItem[];
@@ -183,7 +211,7 @@ export function buildSchedule(days: number, stays: Stay[], legs: Leg[], plans: P
     if (l.day < 0 || l.day >= days) continue;
     const base = { kind: "leg" as const, id: l.id, mode: l.mode, riders: l.riders };
     if (!l.arrive) {
-      out[l.day].items.push({ ...base, key: l.id, time: l.time, title: legTitle(l), sub: "" });
+      out[l.day].items.push({ ...base, key: l.id, time: l.time, title: legTitle(l), sub: "", ...(l.myConf ? { conf: l.myConf } : {}) });
       continue;
     }
     // With an arrival time the ride shows twice: when it leaves, and when it lands.
@@ -191,6 +219,7 @@ export function buildSchedule(days: number, stays: Stay[], legs: Leg[], plans: P
     out[l.day].items.push({
       ...base,
       key: `${l.id}:dep`,
+      ...(l.myConf ? { conf: l.myConf } : {}),
       time: l.time,
       title: l.from ? `Depart ${l.from}` : `Depart · ${what}`,
       sub: [l.from ? what : "", l.to ? `to ${l.to}` : ""].filter(Boolean).join(" · "),
@@ -213,13 +242,15 @@ export function buildSchedule(days: number, stays: Stay[], legs: Leg[], plans: P
         kind: "plan",
         id: p.id,
         key: `${p.id}:${d}`,
+        movable: p.endDay === p.day,
+        order: p.order,
         time: p.time,
         title: p.title,
         sub: span > 1 ? `${d - p.day + 1} of ${span}` : "",
       });
     }
   }
-  for (const day of out) day.items.sort((a, b) => timeSortKey(a.time).localeCompare(timeSortKey(b.time)));
+  for (const day of out) day.items = stableSort(day.items, (a, b) => schedKey(a) - schedKey(b));
   return out;
 }
 
@@ -349,8 +380,78 @@ export function parseClock(raw: string): string | null {
 /** "17:08" → "5:08p"; "08:00" → "8a". Slots read as words. */
 export function shortTime(t: string | null): string {
   if (!t) return "";
-  if (isSlot(t)) return t[0].toUpperCase() + t.slice(1);
+  if (isSlot(t)) return SLOT_LABEL[t];
   if (!isClock(t)) return "";
   const [h, m] = t.split(":").map(Number);
   return `${((h + 11) % 12) + 1}${m ? `:${String(m).padStart(2, "0")}` : ""}${h < 12 ? "a" : "p"}`;
+}
+
+// ---------- Blocks: Morning / Afternoon / Evening ----------
+export const SLOT_LABEL: Record<string, string> = { morning: "Morning", afternoon: "Afternoon", night: "Evening" };
+const BLOCK_START = [0, 12 * 60, 17 * 60];
+const SLOT_OF_BLOCK = ["morning", "afternoon", "night"] as const;
+const minutesOf = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+
+/** 0 morning, 1 afternoon, 2 evening; null for no time. */
+export function blockOf(t: string | null): number | null {
+  if (!t) return null;
+  if (isSlot(t)) return t === "morning" ? 0 : t === "afternoon" ? 1 : 2;
+  if (!isClock(t)) return null;
+  const m = minutesOf(t);
+  return m < BLOCK_START[1] ? 0 : m < BLOCK_START[2] ? 1 : 2;
+}
+export const slotOfBlock = (b: number) => SLOT_OF_BLOCK[Math.max(0, Math.min(2, b))];
+
+/**
+ * Where an item sits in the day, in minutes. Clock times are themselves; a block
+ * (Morning…) sits just before the clock times in it, in its own order; no time goes last.
+ */
+export function schedKey(it: { time: string | null; order?: number | null }): number {
+  const t = it.time;
+  if (t && isClock(t)) return minutesOf(t);
+  const b = blockOf(t);
+  const o = (it.order ?? 500) / 1000;
+  return b === null ? 3000 + o : BLOCK_START[b] - 1 + o;
+}
+function stableSort<T>(a: T[], cmp: (x: T, y: T) => number): T[] {
+  return a.map((v, i) => [v, i] as const).sort((x, y) => cmp(x[0], y[0]) || x[1] - y[1]).map((x) => x[0]);
+}
+
+/** The block a new row starts in: the one after the day's last item (Morning when empty). */
+export function nextSlot(last: { time: string | null } | undefined): string {
+  if (!last) return "morning";
+  const b = blockOf(last.time);
+  return slotOfBlock(b === null ? 2 : Math.min(2, b + 1));
+}
+
+export interface DropItem {
+  id: string;
+  time: string | null;
+  order?: number | null;
+  movable?: boolean;
+}
+/**
+ * Move a plan within a day's list. If its exact time no longer fits between its
+ * new neighbours, the time is dropped and it joins the block it landed in.
+ * Returns the new time and order for every movable plan in the day.
+ */
+export function applyDrop(items: DropItem[], from: number, to: number): { id: string; time: string | null; order: number }[] {
+  const list = items.slice();
+  const [moved] = list.splice(from, 1);
+  if (!moved) return [];
+  const at = Math.max(0, Math.min(list.length, to));
+  list.splice(at, 0, moved);
+  const prev = list[at - 1];
+  const next = list[at + 1];
+
+  let time = moved.time;
+  const lo = prev ? (prev.time && isClock(prev.time) ? minutesOf(prev.time) : BLOCK_START[blockOf(prev.time) ?? 2]) : -Infinity;
+  const hi = next ? (next.time && isClock(next.time) ? minutesOf(next.time) : BLOCK_START[blockOf(next.time) ?? 2]) : Infinity;
+  const fits = !!time && isClock(time) && minutesOf(time) >= lo && minutesOf(time) <= hi;
+  if (!fits) {
+    const b = prev ? blockOf(prev.time) : next ? blockOf(next.time) : 0;
+    time = slotOfBlock(b ?? 2);
+  }
+  const placed = list.map((x) => (x === moved ? { ...x, time } : x));
+  return placed.filter((x) => x.movable).map((x) => ({ id: x.id, time: x.time, order: placed.indexOf(x) }));
 }

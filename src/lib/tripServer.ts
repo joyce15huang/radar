@@ -71,7 +71,8 @@ export interface TripData {
   postAt: string | null;
 }
 
-export async function loadTrip(admin: Admin, eventId: string, days: number): Promise<TripData> {
+/** `me`: the viewer, so each ride carries only their own confirmation number. */
+export async function loadTrip(admin: Admin, eventId: string, days: number, me?: string): Promise<TripData> {
   const [{ data: items }, { data: ev }] = await Promise.all([
     admin.from("trip_items").select("id, kind, data, created_by, created_at").eq("event_id", eventId).order("created_at"),
     admin.from("events").select("trip_post, trip_post_by, trip_post_at").eq("id", eventId).maybeSingle(),
@@ -101,7 +102,10 @@ export async function loadTrip(admin: Admin, eventId: string, days: number): Pro
       if (d) stays.push({ id: r.id, by: r.created_by, ...d });
     } else if (r.kind === "leg") {
       const d = cleanLegData(r.data, days);
-      if (d) legs.push({ id: r.id, by: r.created_by, riders: ridersOf.get(r.id) ?? [], ...d });
+      if (d) {
+        const { confs, ...rest } = d;
+        legs.push({ id: r.id, by: r.created_by, riders: ridersOf.get(r.id) ?? [], myConf: (me && confs[me]) || null, ...rest });
+      }
     } else if (r.kind === "plan") {
       const d = cleanPlanData(r.data, days);
       if (d) plans.push({ id: r.id, by: r.created_by, ...d });

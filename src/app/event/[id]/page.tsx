@@ -27,6 +27,7 @@ import { ItinerarySection } from "@/components/itinerary/ItinerarySection";
 import { loadTrip } from "@/lib/tripServer";
 import { postCover, postIntro, postStats } from "@/lib/trip";
 import { TripView } from "@/components/trip/TripView";
+import { PostBody } from "@/components/trip/PostBody";
 
 interface EventRow {
   id: string;
@@ -246,7 +247,7 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
   // Trips (migration 0053) get their own page: cover, write-up, Schedule · Bookings · Costs.
   const { data: tripRow } = await admin.from("events").select("is_trip").eq("id", id).maybeSingle();
   if ((tripRow as { is_trip?: boolean } | null)?.is_trip && eventDay && itinerary.length > 0) {
-    const trip = await loadTrip(admin, id, itinerary.length);
+    const trip = await loadTrip(admin, id, itinerary.length, actorId);
     const cover = postCover(trip.post.blocks);
     return (
       <main className="min-h-dvh bg-linen">
@@ -276,6 +277,7 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
               cover: cover ? publicImageUrl(cover) : null,
               intro: postIntro(trip.post.blocks),
             }}
+            postBody={trip.post.blocks.length ? <PostBody blocks={trip.post.blocks} /> : null}
             me={actorId}
             isHost={isHost}
             chat={chat}

@@ -23,6 +23,7 @@ import {
   setMyDone,
 } from "@/app/task-actions";
 import type { EventTask, TaskData, TaskPerson } from "@/lib/tasks";
+import { LinkText } from "./LinkText";
 
 /** Task delegation: each task is assigned to a subset of guests; everyone marks
  *  their own copy done. Progress shows as a count you can expand. */
@@ -144,7 +145,7 @@ export function TaskSection({ eventId, canRemove = false }: { eventId: string; c
                           : "text-neutral-800 dark:text-neutral-100"
                       }`}
                     >
-                      {t.title}
+                      <LinkText text={t.title} nested />
                     </p>
                     <span className="mt-0.5 flex items-center gap-1 text-xs text-neutral-400 dark:text-neutral-500">
                       {t.total > 1 && <Users className="h-3 w-3" />}
@@ -155,6 +156,11 @@ export function TaskSection({ eventId, canRemove = false }: { eventId: string; c
                         />
                       )}
                     </span>
+                    {t.note && (
+                      <span className="mt-1 line-clamp-4 block whitespace-pre-wrap text-[13px] leading-snug text-neutral-600 dark:text-neutral-300">
+                        <LinkText text={t.note} nested />
+                      </span>
+                    )}
                   </button>
 
                   {/* Anyone can take a task, even one others already took (several people can share it). */}
@@ -246,7 +252,7 @@ export function TaskSection({ eventId, canRemove = false }: { eventId: string; c
         </ul>
         {(form || people.length > 0) && (
           <div className={data.tasks.length > 0 ? "border-t border-neutral-100" : ""}>
-            {form ?? <AddRow label="Add a task" hint="— pick who it's for" onClick={() => setAdding(true)} />}
+            {form ?? <AddRow label="Add a task" onClick={() => setAdding(true)} />}
           </div>
         )}
         </div>
@@ -269,6 +275,7 @@ function TaskForm({
   onCancel: () => void;
 }) {
   const [title, setTitle] = useState(task?.title ?? "");
+  const [note, setNote] = useState(task?.note ?? "");
   const [selected, setSelected] = useState<Set<string>>(
     () => new Set(task ? task.assignees.map((a) => a.id) : []),
   );
@@ -299,8 +306,8 @@ function TaskForm({
     setPending(true);
     setError(null);
     const res = task
-      ? await updateTask(task.id, title.trim(), [...selected])
-      : await addTask(eventId, title.trim(), [...selected]);
+      ? await updateTask(task.id, title.trim(), [...selected], note)
+      : await addTask(eventId, title.trim(), [...selected], note);
     setPending(false);
     if (!res.ok) {
       setError(res.error ?? "Couldn't save that.");
@@ -319,17 +326,23 @@ function TaskForm({
         <input
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder="Bring your own sleeping bag"
           className={inputCls}
+        />
+      </label>
+      <label className="mt-3 block">
+        <span className="mb-1 block text-xs font-medium text-neutral-500 dark:text-neutral-400">Notes</span>
+        <textarea
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          rows={2}
+          maxLength={1000}
+          className={`${inputCls} resize-none [field-sizing:content]`}
         />
       </label>
 
       <div className="mb-1.5 mt-3 flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
-          For whom{" "}
-          <span className="font-normal text-neutral-400 dark:text-neutral-500">
-            (empty = anyone can claim)
-          </span>
+          For whom
         </span>
         <button
           type="button"

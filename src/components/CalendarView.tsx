@@ -1,11 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { DigestCardData } from "@/lib/types";
 import { cardIso, dayInTz } from "@/lib/calendarSort";
 import { ScheduleQuickAdd } from "./ScheduleQuickAdd";
 import { CalendarList } from "./CalendarList";
 import { addDays, type Trip } from "@/lib/itinerary";
+import { MonthView } from "./MonthView";
 
 type Tab = "upcoming" | "past";
 
@@ -23,17 +24,73 @@ export function CalendarView({
   tz,
   viewerId,
   trips = {},
+  monthLabel,
 }: {
   upcoming: DigestCardData[];
   past: DigestCardData[];
   tz: string;
   viewerId: string;
   trips?: Record<string, Trip>;
+  monthLabel: string;
 }) {
   const [tab, setTab] = useState<Tab>("upcoming");
+  const [view, setViewState] = useState<"schedule" | "month">("schedule");
+  // Remember the last view (read after mount, so the server and first paint agree).
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem("calendar_view") === "month") setViewState("month");
+    } catch {}
+  }, []);
+  const setView = (v: "schedule" | "month") => {
+    setViewState(v);
+    try {
+      window.localStorage.setItem("calendar_view", v);
+    } catch {}
+  };
+  const all = useMemo(() => [...past, ...upcoming], [past, upcoming]);
+
+  const header = (
+    <header className="mb-4 flex items-end justify-between gap-3">
+      <div>
+        <p className="text-[13px] font-medium text-neutral-500">{monthLabel}</p>
+        <h1 className="text-[30px] font-bold leading-tight tracking-tight text-neutral-900">Calendar</h1>
+      </div>
+      <div role="tablist" aria-label="Calendar view" className="mb-1 inline-flex rounded-full bg-neutral-200/60 p-1">
+        {(
+          [
+            ["schedule", "Schedule"],
+            ["month", "Month"],
+          ] as const
+        ).map(([k, label]) => (
+          <button
+            key={k}
+            role="tab"
+            type="button"
+            aria-selected={view === k}
+            onClick={() => setView(k)}
+            className={`min-h-[32px] rounded-full px-3.5 text-[13px] font-semibold transition-colors ${
+              view === k ? "bg-white text-neutral-900 shadow-sm" : "text-neutral-600 hover:text-neutral-900"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    </header>
+  );
+
+  if (view === "month")
+    return (
+      <>
+        {header}
+        <ScheduleQuickAdd />
+        <MonthView cards={all} tz={tz} trips={trips} />
+      </>
+    );
 
   return (
     <>
+      {header}
       <WeekStrip cards={upcoming} tz={tz} trips={trips} onPick={() => setTab("upcoming")} />
       <ScheduleQuickAdd />
 

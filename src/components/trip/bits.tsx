@@ -159,7 +159,6 @@ export function DaySelect({
                 );
               })}
             </div>
-            <p className="mt-2 text-center text-[12px] text-neutral-400">Day {value + 1} of {days}</p>
           </div>
         </>
       )}
@@ -171,14 +170,12 @@ export function Field({
   label,
   value,
   onChange,
-  placeholder,
   type = "text",
   autoFocus,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
-  placeholder?: string;
   type?: string;
   autoFocus?: boolean;
 }) {
@@ -190,8 +187,7 @@ export function Field({
         value={value}
         autoFocus={autoFocus}
         onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className="w-full bg-transparent text-[16px] text-neutral-900 outline-none placeholder:text-neutral-300"
+        className="w-full bg-transparent text-[16px] text-neutral-900 outline-none"
       />
     </label>
   );
@@ -202,12 +198,10 @@ export function TimeField({
   label,
   value,
   onChange,
-  placeholder,
 }: {
   label: string;
   value: string;
   onChange: (hhmm: string) => void;
-  placeholder?: string;
 }) {
   const [text, setText] = useState(shortTime(value || null));
   const [bad, setBad] = useState(false);
@@ -223,7 +217,6 @@ export function TimeField({
         inputMode="text"
         autoComplete="off"
         value={text}
-        placeholder={placeholder}
         onChange={(e) => {
           const v = e.target.value;
           setText(v);
@@ -236,9 +229,8 @@ export function TimeField({
           if (t) setText(shortTime(t));
           setBad(!!text.trim() && !t);
         }}
-        className={`w-full bg-transparent text-[16px] outline-none placeholder:text-neutral-300 ${bad ? "text-rose-700" : "text-neutral-900"}`}
+        className={`w-full bg-transparent text-[16px] outline-none ${bad ? "text-rose-700" : "text-neutral-900"}`}
       />
-      {bad && <span className="block text-[12px] text-rose-700">Try 5:08p or 17:08</span>}
     </label>
   );
 }

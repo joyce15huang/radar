@@ -51,11 +51,25 @@ export async function listTasks(eventId: string): Promise<TaskData> {
   const gate = await guestList(admin, eventId, actor.actorId);
   if (!gate.ok) return empty;
 
-  const { data: taskRows } = await admin
-    .from("event_tasks")
-    .select("id, title, created_by, created_at")
-    .eq("event_id", eventId)
-    .order("created_at", { ascending: true });
+  // With migration 0054 tasks carry a note; without it, read them without one.
+  type TaskRow = { id: string; title: string; created_by: string; note?: string | null };
+  let taskRows: TaskRow[] | null = null;
+  {
+    const withNote = await admin
+      .from("event_tasks")
+      .select("id, title, created_by, created_at, note")
+      .eq("event_id", eventId)
+      .order("created_at", { ascending: true });
+    if (!withNote.error) taskRows = (withNote.data ?? []) as TaskRow[];
+    else {
+      const plain = await admin
+        .from("event_tasks")
+        .select("id, title, created_by, created_at")
+        .eq("event_id", eventId)
+        .order("created_at", { ascending: true });
+      taskRows = (plain.data ?? []) as TaskRow[];
+    }
+  }
   const tasks = taskRows ?? [];
   const taskIds = tasks.map((t) => t.id as string);
 
@@ -101,6 +115,7 @@ export async function listTasks(eventId: string): Promise<TaskData> {
     return {
       id: t.id as string,
       title: t.title as string,
+      note: (t.note as string | null | undefined) ?? null,
       createdBy: t.created_by as string,
       isMine: t.created_by === actor.actorId,
       assignees,
@@ -120,10 +135,14 @@ export interface TaskResult {
   error?: string;
 }
 
+const cleanNote = (n: unknown) =>
+  typeof n === "string" ? n.replace(/[\u0000-\u0008\u000b-\u001f]/g, "").trim().slice(0, 1000) || null : null;
+
 export async function addTask(
   eventId: string,
   title: string,
   assigneeIds: string[] = [],
+  note?: string | null,
 ): Promise<TaskResult> {
   const actor = await getActor();
   if (!actor) return { ok: false, error: "You're not signed in." };
@@ -139,6 +158,10 @@ export async function addTask(
     .select("id")
     .maybeSingle();
   if (error || !inserted) return { ok: false, error: error?.message ?? "Couldn't add that." };
+  if (cleanNote(note)) {
+    const { error: noteErr } = await admin.from("event_tasks").update({ note: cleanNote(note) }).eq("id", inserted.id as string);
+    if (noteErr) return { ok: false, error: "Task added, but notes need database migration 0054." };
+  }
 
   const ids = cleanIds(assigneeIds, new Set(gate.ids));
   if (ids.length > 0) {
@@ -155,6 +178,7 @@ export async function updateTask(
   taskId: string,
   title: string,
   assigneeIds: string[],
+  note?: string | null,
 ): Promise<TaskResult> {
   const actor = await getActor();
   if (!actor) return { ok: false, error: "You're not signed in." };
@@ -173,6 +197,10 @@ export async function updateTask(
   const wanted = new Set(cleanIds(assigneeIds, new Set(gate.ids)));
 
   await admin.from("event_tasks").update({ title: clean }).eq("id", taskId);
+  if (note !== undefined) {
+    const { error: noteErr } = await admin.from("event_tasks").update({ note: cleanNote(note) }).eq("id", taskId);
+    if (noteErr && cleanNote(note)) return { ok: false, error: "Notes need database migration 0054." };
+  }
 
   const { data: existing } = await admin
     .from("event_task_assignees")
