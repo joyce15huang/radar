@@ -9,7 +9,7 @@ import { httpUrl, type Stay } from "@/lib/trip";
 import { removeTripItem, restoreStays, setStay } from "@/app/trip-actions";
 import { CARD, SectionTitle } from "./bits";
 
-const ROW = 56;
+const ROW = 64;
 const fmt = (ymd: string, o: Intl.DateTimeFormatOptions) => {
   const [y, m, d] = ymd.split("-").map(Number);
   return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", ...o }).format(new Date(Date.UTC(y, m - 1, d, 12)));
@@ -64,7 +64,9 @@ export function StaysGrid({ eventId, start, days, stays }: { eventId: string; st
   }
 
   const rows: React.ReactNode[] = [];
-  for (let n = 0; n < nights; ) {
+  for (let night = 0; night < nights; ) {
+    // A fresh constant per row: the click handlers below must not see the loop move on.
+    const n = night;
     const s = stays.find((x) => x.from === n);
     const span = s ? Math.min(s.nights, nights - n) : 1;
     rows.push(
@@ -118,12 +120,12 @@ export function StaysGrid({ eventId, start, days, stays }: { eventId: string; st
         </div>
       </div>,
     );
-    n += span;
+    night += span;
   }
 
   return (
     <section>
-      <SectionTitle icon={BedDouble}>Stays · one row per night</SectionTitle>
+      <SectionTitle icon={BedDouble}>Stays</SectionTitle>
       <div className={`${CARD} overflow-hidden py-1`}>
         {rows}
         <p className="border-t border-neutral-100 px-3.5 pb-1.5 pt-2.5 text-[13px] text-neutral-400">
@@ -181,14 +183,14 @@ function StayBlock({
     <div className="relative h-full">
       <div
         ref={ref}
-        className={`absolute inset-x-0 top-0 z-10 flex gap-2.5 rounded-xl border px-2.5 pb-3.5 pt-2 transition-shadow ${
+        className={`absolute inset-x-0 top-0 z-10 flex gap-2.5 rounded-xl border px-2.5 pb-3 pt-1.5 transition-shadow ${
           drag !== null ? "border-fuchsia-700 bg-[#FBF3EC] shadow-[0_10px_24px_rgba(80,50,35,0.18)]" : "border-[#EBDCCD] bg-[#FBF3EC]"
         }`}
         style={{ height: shown * ROW - 12 }}
       >
         {stay.image && (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={stay.image} alt="" referrerPolicy="no-referrer" className="h-10 w-10 shrink-0 rounded-lg object-cover" />
+          <img src={stay.image} alt="" referrerPolicy="no-referrer" className="h-9 w-9 shrink-0 rounded-lg object-cover" />
         )}
         <div className="min-w-0 flex-1">
           <p className="truncate text-[15px] font-bold text-neutral-900">{stay.name}</p>
