@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyDrop, buildSchedule, cleanPlanData, nextPos, cleanPostDoc, parseClock, shortTime, cleanLegData, cleanPost, cleanStayData, placeStay, postStats, toItinDays, type Leg, type Stay } from "./trip";
+import { applyDrop, buildSchedule, dayRange, cleanPlanData, nextPos, cleanPostDoc, parseClock, shortTime, cleanLegData, cleanPost, cleanStayData, placeStay, postStats, toItinDays, type Leg, type Stay } from "./trip";
 
 const stay = (id: string, from: number, nights: number): Stay => ({ id, name: id, url: null, image: null, site: null, from, nights, links: [], photos: [], note: null, by: "u" });
 
@@ -93,6 +93,15 @@ describe("trip", () => {
     expect(applyDrop(day, 2, 4)).toEqual({ id: "nap", time: null, pos: 18 * 60 + 1 });
     // …and to the very top, just before the first.
     expect(applyDrop(day, 2, 0)).toEqual({ id: "nap", time: null, pos: 479 });
+  });
+  it("finds the days a heading is about", () => {
+    expect(dayRange("Day 1 — getting there", 6)).toEqual([0, 0]);
+    expect(dayRange("Days 2–4 — Cozumel", 6)).toEqual([1, 3]);
+    expect(dayRange("day 5-6", 6)).toEqual([4, 5]);
+    expect(dayRange("Day 7", 6)).toBeNull();
+    expect(dayRange("Day 12", 6)).toBeNull();
+    expect(dayRange("Dinner day 1", 6)).toBeNull();
+    expect(dayRange("Day 4 to 2", 6)).toBeNull();
   });
   it("reads typed times", () => {
     expect(parseClock("5:08p")).toBe("17:08");

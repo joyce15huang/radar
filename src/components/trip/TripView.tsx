@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { BedDouble, ChevronRight, Loader2, MessageCircle, PenLine, Ticket } from "lucide-react";
 import { clientTimeZone } from "@/lib/localDateTime";
 import { addDays, tripLabel } from "@/lib/itinerary";
@@ -73,6 +73,15 @@ export function TripView({
   const [editing, setEditing] = useState(empty);
   const [tab, setTab] = useState<Tab>(empty ? "bookings" : post.has ? "itinerary" : "schedule");
   const [editStay, setEditStay] = useState<string | null>(null);
+  // "Schedule ›" links (from the itinerary) land here with ?tab=schedule.
+  const askedTab = useSearchParams().get("tab");
+  useEffect(() => {
+    if (askedTab === "schedule" || askedTab === "bookings" || askedTab === "tasks") {
+      setEditing(false);
+      setTab(askedTab);
+      window.scrollTo({ top: 0 });
+    }
+  }, [askedTab]);
 
   const tabs: [Tab, string][] = editing
     ? [

@@ -1,6 +1,7 @@
 // The itinerary post, read like a blog. Rendered from validated blocks (never raw HTML).
 import { publicImageUrl } from "@/lib/storage";
-import type { Block, Run } from "@/lib/trip";
+import { dayRange, type Block, type Run } from "@/lib/trip";
+import { ScheduleStrip, type StripData } from "./ScheduleStrip";
 import { PROSE } from "./prose";
 
 function Runs({ runs }: { runs: Run[] }) {
@@ -22,17 +23,23 @@ function Runs({ runs }: { runs: Run[] }) {
   );
 }
 
-export function PostBody({ blocks }: { blocks: Block[] }) {
+/** `trip`: when given, a "Day 1…" heading gets that day's schedule under it. */
+export function PostBody({ blocks, trip }: { blocks: Block[]; trip?: StripData }) {
   return (
     <div className={PROSE}>
       {blocks.map((b, i) => {
         switch (b.t) {
-          case "h":
+          case "h": {
+            const range = trip ? dayRange(b.runs.map((r) => r.text).join(""), trip.sched.length) : null;
             return (
-              <h2 key={i}>
-                <Runs runs={b.runs} />
-              </h2>
+              <div key={i}>
+                <h2>
+                  <Runs runs={b.runs} />
+                </h2>
+                {trip && range && <ScheduleStrip data={trip} from={range[0]} to={range[1]} />}
+              </div>
             );
+          }
           case "quote":
             return (
               <blockquote key={i}>

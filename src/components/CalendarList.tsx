@@ -251,12 +251,18 @@ export function CalendarList({
         if (!row || row.getAttribute("data-row") !== swipeOpen) setSwipeOpen(null);
       }}
     >
-      {groups.map((g) => (
+      {groups.map((g) => {
+        const entries = dayEntries(g, tz, variant === "past" ? {} : trips);
+        // A started trip's first day can be in the past: nothing left to show there.
+        if (entries.length === 0) return null;
+        return (
         <section key={g.key} id={`day-${g.key}`} className="scroll-mt-4">
           <h3 className="mb-2 px-1 text-[13px] font-semibold text-neutral-600">{g.label}</h3>
           <div className="space-y-2">
-            {dayEntries(g, tz).map((e) =>
-              e.kind === "card" ? (
+            {entries.map((e) =>
+              e.kind === "compact" ? (
+                <TripCompact key={e.card.id} trip={e.trip} />
+              ) : e.kind === "card" ? (
                 <EventRow
                   key={e.card.id}
                   card={e.card}
@@ -283,7 +289,8 @@ export function CalendarList({
             )}
           </div>
         </section>
-      ))}
+        );
+      })}
       {overlays}
     </div>
   );
@@ -374,6 +381,8 @@ function withTripDays(groups: DayGroup[], trips: Record<string, Trip>, cards: Di
   for (const id of ids) {
     const trip = trips[id];
     if (trip.days.length < 2) continue; // a one-day itinerary is just the plan row
+    // Before it starts, a trip is one compact card; its days open up once it's underway.
+    if (d.today && trip.start > d.today) continue;
     trip.days.forEach((_, i) => {
       const key = addDays(trip.start, i);
       if (d.today && key < d.today) return;
@@ -390,6 +399,7 @@ function withTripDays(groups: DayGroup[], trips: Record<string, Trip>, cards: Di
 
 type DayEntry =
   | { kind: "card"; card: DigestCardData; noBar: boolean; at: number }
+  | { kind: "compact"; card: DigestCardData; trip: Trip; at: number }
   | { kind: "tag"; key: string; trip: Trip; index: number; at: number }
   | { kind: "item"; key: string; trip: Trip; index: number; item: Trip["days"][number]["items"][number]; first: boolean; at: number }
   | { kind: "stay"; key: string; stay: string; at: number };
@@ -413,12 +423,20 @@ const SLOT_AT: Record<string, number> = { morning: 540, afternoon: 780, night: 1
  * One day's rows: your plans and each trip item as its own block, in time order.
  * The trip's own card gives way to its items (unless it's still an invite to answer).
  */
-function dayEntries(g: DayGroup, tz: string): DayEntry[] {
+function dayEntries(g: DayGroup, tz: string, allTrips: Record<string, Trip> = {}): DayEntry[] {
   const trips = (g.tripDays ?? []).filter((t) => t.trip.days.length >= 2);
   const tripIds = new Set(trips.map((t) => t.trip.eventId));
+  const today = dayInTz(Date.now(), tz) ?? "";
   const out: DayEntry[] = [];
   for (const c of g.cards) {
     const isTripCard = c.type === "social_invite" && !!c.eventId && tripIds.has(c.eventId);
+    const t = c.type === "social_invite" && c.eventId ? allTrips[c.eventId] : undefined;
+    // Not started yet: one compact card (an unanswered invite keeps its Accept/Decline row).
+    if (t && t.days.length >= 2 && t.start > today && c.status !== "pending") {
+      out.push({ kind: "compact", card: c, trip: t, at: -1 });
+      continue;
+    }
+    if (t && t.days.length >= 2 && !isTripCard && c.status !== "pending") continue; // underway: its day rows show instead
     if (isTripCard && c.status !== "pending") continue;
     out.push({ kind: "card", card: c, noBar: trips.length > 0 && !isTripCard, at: minutesIn(c, tz) });
   }
@@ -444,6 +462,76 @@ function dayEntries(g: DayGroup, tz: string): DayEntry[] {
     .map((e, i) => [e, i] as const)
     .sort((a, b) => a[0].at - b[0].at || a[1] - b[1])
     .map(([e]) => e);
+}
+
+/** "Jan 1 – 6" (or "Dec 30 – Jan 2"). */
+function tripRange(start: string, days: number): string {
+  const end = addDays(start, days - 1);
+  const f = (ymd: string, o: Intl.DateTimeFormatOptions) => {
+    const [y, m, d] = ymd.split("-").map(Number);
+    return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", ...o }).format(new Date(Date.UTC(y, m - 1, d, 12)));
+  };
+  const sameMonth = start.slice(0, 7) === end.slice(0, 7);
+  return `${f(start, { month: "short", day: "numeric" })} – ${sameMonth ? f(end, { day: "numeric" }) : f(end, { month: "short", day: "numeric" })}`;
+}
+
+/** Before a trip starts: one card with its dates, and only its first and last moments. Tap to open. */
+function TripCompact({ trip }: { trip: Trip }) {
+  const n = trip.days.length;
+  const firstDay = trip.days.findIndex((d) => d.items.length > 0);
+  let lastDay = -1;
+  for (let i = n - 1; i >= 0; i--) if (trip.days[i].items.length) { lastDay = i; break; }
+  const moments: { d: number; it: Trip["days"][number]["items"][number] }[] = [];
+  if (firstDay >= 0) moments.push({ d: firstDay, it: trip.days[firstDay].items[0] });
+  if (lastDay >= 0) {
+    const its = trip.days[lastDay].items;
+    const last = its[its.length - 1];
+    if (!(lastDay === firstDay && its.length === 1)) moments.push({ d: lastDay, it: last });
+  }
+  const dow = (i: number) => {
+    const [y, m, d] = addDays(trip.start, i).split("-").map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d, 12));
+    return `${new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short" }).format(dt)} ${d}`;
+  };
+  return (
+    <div className="flex gap-3">
+      <div className="w-12 shrink-0 pt-3.5 text-right">
+        <p className="text-[13px] font-semibold leading-tight text-neutral-800">{n} days</p>
+      </div>
+      <Link
+        href={`/event/${trip.eventId}`}
+        className="block min-w-0 flex-1 rounded-2xl bg-white p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.05)] transition hover:bg-neutral-50"
+      >
+        <span className="inline-block rounded-full bg-fuchsia-600 px-2.5 py-0.5 text-[12px] font-bold text-white">{tripRange(trip.start, n)}</span>
+        <span className="mt-1.5 block truncate text-[16px] font-bold leading-snug text-neutral-900">{trip.title}</span>
+        {moments.length > 0 && (
+          <span className="mt-2 block border-t border-neutral-100 pt-1.5">
+            {moments.map((m, i) => {
+              const [title, ...rest] = m.it.title.split(" · ");
+              const time = m.it.time === "night" ? "Evening" : timeLabel(m.it.time);
+              return (
+                <span key={i} className="block">
+                  {i > 0 && <span className="my-0.5 ml-[54px] block h-2.5 border-l-2 border-dotted border-orange-300" aria-hidden />}
+                  <span className="flex gap-2.5 py-0.5">
+                    <span className="w-11 shrink-0 pt-px text-[12px] font-bold text-neutral-500">{dow(m.d)}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[14px] text-neutral-900">{title}</span>
+                      {(time || rest.length > 0) && (
+                        <span className="block truncate text-[13px]">
+                          {time && <span className="mr-1.5 font-semibold tabular-nums text-fuchsia-800">{time}</span>}
+                          <span className="text-neutral-500">{rest.join(" · ")}</span>
+                        </span>
+                      )}
+                    </span>
+                  </span>
+                </span>
+              );
+            })}
+          </span>
+        )}
+      </Link>
+    </div>
+  );
 }
 
 /** "Day 2 │ ● Cozumel + Cancún" — the trip's name once a day, above its items. */

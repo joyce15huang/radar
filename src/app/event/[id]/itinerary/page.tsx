@@ -4,7 +4,9 @@ import { ChevronLeft } from "lucide-react";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getActor } from "@/lib/actor";
 import { loadTrip, tripAccess } from "@/lib/tripServer";
-import { postStats } from "@/lib/trip";
+import { buildSchedule, postStats } from "@/lib/trip";
+import { serverTimeZone } from "@/lib/tz";
+import { dayInTz } from "@/lib/calendarSort";
 import { PostBody } from "@/components/trip/PostBody";
 
 const when = (iso: string) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(new Date(iso));
@@ -17,10 +19,12 @@ export default async function TripItineraryPage({ params }: { params: Promise<{ 
   const admin = createAdminClient();
   const acc = await tripAccess(admin, id, actor.actorId);
   if (!acc.ok || !acc.isTrip) notFound();
-  const [{ data: ev }, trip] = await Promise.all([
-    admin.from("events").select("title").eq("id", id).maybeSingle(),
-    loadTrip(admin, id, acc.days),
+  const [{ data: ev }, trip, tz] = await Promise.all([
+    admin.from("events").select("title, starts_at").eq("id", id).maybeSingle(),
+    loadTrip(admin, id, acc.days, actor.actorId),
+    serverTimeZone(),
   ]);
+  const start = ev?.starts_at ? dayInTz(ev.starts_at as string, tz) : null;
   const { title, blocks } = trip.post;
   if (!blocks.length && !title) redirect(`/event/${id}/itinerary/edit`);
   const { minutes } = postStats(blocks);
@@ -48,7 +52,10 @@ export default async function TripItineraryPage({ params }: { params: Promise<{ 
           {[trip.postBy && `Last edited by ${trip.postBy}`, trip.postAt && when(trip.postAt), `${minutes} min read`].filter(Boolean).join(" · ")}
         </p>
         <div className="mt-4">
-          <PostBody blocks={blocks} />
+          <PostBody
+            blocks={blocks}
+            trip={start ? { sched: buildSchedule(acc.days, trip.stays, trip.legs, trip.plans), start, href: `/event/${id}?tab=schedule` } : undefined}
+          />
         </div>
         <div className="mt-10 flex items-center justify-between border-t border-neutral-200 pt-4">
           <span className="text-[14px] text-neutral-500">Questions about the plan?</span>

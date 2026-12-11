@@ -25,7 +25,7 @@ import { publicImageUrl } from "@/lib/storage";
 import { cleanItinerary, addDays } from "@/lib/itinerary";
 import { ItinerarySection } from "@/components/itinerary/ItinerarySection";
 import { loadTrip } from "@/lib/tripServer";
-import { postCover, postIntro, postStats } from "@/lib/trip";
+import { buildSchedule, postCover, postIntro, postStats } from "@/lib/trip";
 import { TripView } from "@/components/trip/TripView";
 import { PostBody } from "@/components/trip/PostBody";
 
@@ -298,7 +298,18 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
               cover: cover ? publicImageUrl(cover) : null,
               intro: postIntro(trip.post.blocks),
             }}
-            postBody={trip.post.blocks.length ? <PostBody blocks={trip.post.blocks} /> : null}
+            postBody={
+              trip.post.blocks.length ? (
+                <PostBody
+                  blocks={trip.post.blocks}
+                  trip={{
+                    sched: buildSchedule(itinerary.length, trip.stays, trip.legs, trip.plans),
+                    start: eventDay,
+                    href: `/event/${id}?tab=schedule`,
+                  }}
+                />
+              ) : null
+            }
             me={actorId}
             isHost={isHost}
             chat={chat}

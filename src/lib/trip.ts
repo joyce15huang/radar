@@ -445,3 +445,16 @@ export function applyDrop(items: DropItem[], from: number, to: number): { id: st
     lo !== null && hi !== null ? (lo + hi) / 2 : lo !== null ? Math.min(lo + 1, (lo + 1440) / 2) : hi !== null ? Math.max(hi - 1, hi / 2) : 9 * 60;
   return { id: moved.id, time: null, pos: Math.round(pos * 1000) / 1000 };
 }
+
+/**
+ * A heading that names trip days: "Day 1", "Day 1 — getting there", "Days 2–4", "Day 2-4".
+ * Returns the 0-based [first, last] days it covers, or null.
+ */
+export function dayRange(heading: string, days: number): [number, number] | null {
+  const m = heading.match(/^\s*days?\s+(\d{1,2})(?:\s*(?:-|–|—|to|&|and)\s*(\d{1,2}))?(?!\d)/i);
+  if (!m) return null;
+  const a = Number(m[1]);
+  const b = m[2] ? Number(m[2]) : a;
+  if (a < 1 || b < a || b > days) return null;
+  return [a - 1, b - 1];
+}
