@@ -70,10 +70,15 @@ export function OpenPostItem({ post, linkBody = true, divider = true }: { post: 
 
   return (
     <article className={`flex gap-3 py-3.5 ${divider ? "border-b border-neutral-200" : ""}`}>
-      <Avatar id={post.authorId} name={post.authorName} />
+      {/* The author's name and face open their profile. */}
+      <Link href={`/u/${post.authorId}`} aria-label={`${post.authorName}'s profile`} className="shrink-0 self-start">
+        <Avatar id={post.authorId} name={post.authorName} />
+      </Link>
       <div className="min-w-0 flex-1">
         <p className="truncate text-[15px] leading-tight">
-          <span className="font-bold text-neutral-900">{post.authorName}</span>
+          <Link href={`/u/${post.authorId}`} className="font-bold text-neutral-900 hover:underline">
+            {post.authorName}
+          </Link>
           <span className="text-neutral-600">
             {" "}
             · {post.relation}

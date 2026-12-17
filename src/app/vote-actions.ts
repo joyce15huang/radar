@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getActor } from "@/lib/actor";
 import { tripAccess } from "@/lib/tripServer";
-import { MAX_OPTIONS, MAX_QUESTION, splitOption } from "@/lib/vote";
+import { MAX_OPTIONS, MAX_QUESTION, splitOption, type Vote } from "@/lib/vote";
+import { loadVotes } from "@/lib/voteServer";
 
 export interface VoteResult {
   ok: boolean;
@@ -35,6 +36,13 @@ async function voteOf(admin: ReturnType<typeof createAdminClient>, eventId: stri
     .eq("event_id", eventId)
     .maybeSingle();
   return { vote: data as { id: string; created_by: string; picked_option: string | null } | null, error };
+}
+
+/** A plan's votes, for its chat (read through /api/read). [] when you're not on the plan. */
+export async function getVotes(eventId: string): Promise<Vote[]> {
+  const g = await gate(eventId);
+  if ("error" in g) return [];
+  return loadVotes(g.admin, eventId);
 }
 
 const done = (eventId: string, id?: string): VoteResult => {

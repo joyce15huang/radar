@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { CalendarDays, Plus, Route } from "lucide-react";
+import { CalendarDays, Clock, Plus, Route } from "lucide-react";
 
 /** Round "+" on the Calendar. Tap: it rolls up into the kinds of plan (Event, Itinerary), like a speed dial. */
 export function EventFormFab() {
@@ -15,6 +15,7 @@ export function EventFormFab() {
   }, [open]);
 
   const items = [
+    { href: "/plan/new?kind=find", label: "Find a time", Icon: Clock },
     { href: "/plan/new?kind=itinerary", label: "Itinerary", Icon: Route },
     { href: "/plan/new?kind=day", label: "Event", Icon: CalendarDays },
   ];

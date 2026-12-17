@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Check, Link2, Loader2, Lock, Plus, Trash2, X } from "lucide-react";
+import { CalendarCheck, Check, Link2, Loader2, Lock, Plus, Trash2, X } from "lucide-react";
 import { addVoteOption, createVote, deleteVote, pickVoteOption, removeVoteOption, toggleBallot } from "@/app/vote-actions";
 import { hostOf, MAX_OPTION, MAX_QUESTION, type Vote, type VoteOption } from "@/lib/vote";
 import { Faces } from "./trip/bits";
@@ -19,6 +20,7 @@ export function VoteSection({
   me,
   isHost,
   whenOnly = false,
+  canStart = true,
 }: {
   eventId: string;
   votes: Vote[];
@@ -26,6 +28,8 @@ export function VoteSection({
   isHost: boolean;
   /** The plan's "When works?" on its own, at the top of the page (no Start a vote). */
   whenOnly?: boolean;
+  /** Show "Start a vote" (off on the plan page: votes start in chat). */
+  canStart?: boolean;
 }) {
   const [starting, setStarting] = useState(false);
   if (whenOnly)
@@ -37,6 +41,7 @@ export function VoteSection({
       </section>
     ) : null;
   // No votes yet: one quiet button, not a whole empty section.
+  if (!votes.length && !starting && !canStart) return null;
   if (!votes.length && !starting)
     return (
       <button
@@ -51,7 +56,7 @@ export function VoteSection({
     <section className="space-y-2.5">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-[18px] font-bold tracking-tight text-neutral-900">{votes.length > 1 ? "Votes" : "Vote"}</h2>
-        {!starting && (
+        {!starting && canStart && (
           <button
             type="button"
             onClick={() => setStarting(true)}
@@ -69,7 +74,7 @@ export function VoteSection({
   );
 }
 
-function NewVote({ eventId, onDone }: { eventId: string; onDone: () => void }) {
+export function NewVote({ eventId, onDone, onCreated }: { eventId: string; onDone: () => void; onCreated?: () => void }) {
   const router = useRouter();
   const [question, setQuestion] = useState("");
   const [options, setOptions] = useState(["", ""]);
@@ -84,7 +89,8 @@ function NewVote({ eventId, onDone }: { eventId: string; onDone: () => void }) {
     setBusy(false);
     if (!res.ok) return setError(res.error ?? "Couldn't start the vote.");
     onDone();
-    router.refresh();
+    if (onCreated) onCreated();
+    else router.refresh();
   }
 
   return (
@@ -144,7 +150,25 @@ function NewVote({ eventId, onDone }: { eventId: string; onDone: () => void }) {
   );
 }
 
-function VoteCard({ eventId, vote, me, canDecide, isHost }: { eventId: string; vote: Vote; me: string; canDecide: boolean; isHost: boolean }) {
+export function VoteCard({
+  eventId,
+  vote,
+  me,
+  canDecide,
+  isHost,
+  onChanged,
+  planLabel,
+}: {
+  eventId: string;
+  vote: Vote;
+  me: string;
+  canDecide: boolean;
+  isHost: boolean;
+  /** In a chat: reload the chat instead of refreshing the page. */
+  onChanged?: () => void;
+  /** In a chat, once the time vote is decided, the host's next step: "Make it a plan" / "Update the plan's time". */
+  planLabel?: string;
+}) {
   const router = useRouter();
   // Taps show at once; the fresh counts replace them when they arrive.
   const [flip, setFlip] = useState<Record<string, boolean>>({});
@@ -177,7 +201,8 @@ function VoteCard({ eventId, vote, me, canDecide, isHost }: { eventId: string; v
     const res = await fn();
     setBusy(false);
     if (!res.ok) setError(res.error ?? "Something went wrong.");
-    router.refresh();
+    if (onChanged) onChanged();
+    else router.refresh();
   }
   function tap(o: VoteOption & { mine: boolean }) {
     if (decided) return;
@@ -324,6 +349,20 @@ function VoteCard({ eventId, vote, me, canDecide, isHost }: { eventId: string; v
 
       {error && <p className="mt-2 px-0.5 text-[13px] font-medium text-rose-600">{error}</p>}
 
+      {decided && vote.kind === "when" && isHost && planLabel && (
+        <div className="mt-2.5 space-y-2 rounded-[14px] bg-fuchsia-50 p-3">
+          <p className="text-[14px] font-bold text-neutral-900">
+            Decided: {vote.options.find((o) => o.id === decided)?.label ?? ""}
+          </p>
+          <Link
+            href={`/event/${eventId}?edit=1&when=1`}
+            className="flex h-11 items-center justify-center gap-2 rounded-xl bg-fuchsia-700 text-[14px] font-bold text-white"
+          >
+            <CalendarCheck className="h-4 w-4" /> {planLabel}
+          </Link>
+        </div>
+      )}
+
       {canDecide &&
         (decided ? (
           <button
@@ -339,8 +378,8 @@ function VoteCard({ eventId, vote, me, canDecide, isHost }: { eventId: string; v
               type="button"
               onClick={async () => {
                 await run(() => pickVoteOption({ eventId, voteId: vote.id, optionId: leader[0].id }));
-                // A time vote decided: set the real date and time next (the host's time editor, opened).
-                if (vote.kind === "when" && isHost) router.push(`/event/${eventId}?edit=1&when=1`, { scroll: true });
+                // A time vote decided on the plan page: set the real date and time next (in a chat, the button below does it).
+                if (vote.kind === "when" && isHost && !planLabel) router.push(`/event/${eventId}?edit=1&when=1`, { scroll: true });
               }}
               className="mt-2.5 inline-flex h-9 items-center gap-1.5 rounded-xl bg-neutral-900 px-3.5 text-[13px] font-semibold text-white transition hover:bg-neutral-700"
             >

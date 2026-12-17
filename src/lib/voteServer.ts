@@ -27,6 +27,7 @@ export async function loadVotes(admin: Admin, eventId: string): Promise<Vote[]> 
       id: v.id as string,
       kind: v.kind === "when" ? "when" : "text",
       question: v.question as string,
+      createdAt: (v.created_at as string) ?? new Date(0).toISOString(),
       by: v.created_by as string,
       byName: names.get(v.created_by as string) ?? "Someone",
       closesAt: (v.closes_at as string | null) ?? null,

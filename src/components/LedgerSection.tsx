@@ -1,10 +1,10 @@
 "use client";
 
+import { readApi } from "@/lib/readApi";
 import { PlanSectionHeader, AddRow, PLAN_CARD, IN_CARD_FORM } from "./PlanSection";
 import { useCallback, useEffect, useState } from "react";
 import { Receipt, Loader2, X, Trash2, Pencil, ArrowRight } from "lucide-react";
 import {
-  listLedger,
   addLineItem,
   editLineItem,
   deleteLineItem,
@@ -25,7 +25,8 @@ export function LedgerSection({ eventId, canRemove = false }: { eventId: string;
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const reload = useCallback(() => {
-    listLedger(eventId)
+    // Through /api/read, not as a server action: those run one at a time and would hold up taps.
+    readApi("listLedger", eventId)
       .then(setData)
       .catch(() => setData({ people: [], items: [], debts: [] }));
   }, [eventId]);

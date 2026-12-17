@@ -39,7 +39,7 @@ function AskCard({ a }: { a: OpenAsk }) {
 
   return (
     <div className="rounded-[18px] bg-white px-4 py-3 shadow-[0_8px_24px_rgba(80,50,35,0.07)]">
-      <Link href={`/event/${a.eventId}`} className="flex items-center gap-2">
+      <Link href={a.href} className="flex items-center gap-2">
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[16px] font-bold text-neutral-900">{a.title}</span>
           <span className="block truncate text-[13px] text-neutral-500">{a.line}</span>

@@ -78,6 +78,8 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
       if (isStrangerInvite(row, actorId, friends)) return false;
       // Waitlisted / answered "Maybe": already on the Calendar.
       if (c.waitlistedAt || c.maybe === "true") return false;
+      // Find a time group chats aren't plans yet: they live in Chats (and the Calendar's open asks).
+      if (c.draft === "true") return false;
       // A whole season arrives at once — only this week's team events come here.
       if (row.type === "social_invite" && c.teamId && typeof c.startsAt === "string") {
         const t = Date.parse(c.startsAt);

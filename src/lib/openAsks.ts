@@ -16,11 +16,20 @@ export interface OpenAsk {
   /** The viewer hasn't answered yet: In / Maybe right on the card. */
   unanswered: boolean;
   isHost: boolean;
+  /** Where tapping goes: the plan, or (not a plan yet) its group chat. */
+  href: string;
 }
 
 const MAX = 6;
 
-export async function loadOpenAsks(admin: Admin, cards: DigestCardData[], me: string, tz: string): Promise<OpenAsk[]> {
+export async function loadOpenAsks(
+  admin: Admin,
+  cards: DigestCardData[],
+  me: string,
+  tz: string,
+  /** Find a time group chats (not plans yet): always pinned, open into the chat. */
+  drafts: Set<string> = new Set(),
+): Promise<OpenAsk[]> {
   const mine = cards.filter(
     (c): c is Extract<DigestCardData, { type: "social_invite" }> =>
       c.type === "social_invite" && !!c.eventId && !c.teamId && !c.broadcast,
@@ -61,6 +70,16 @@ export async function loadOpenAsks(admin: Admin, cards: DigestCardData[], me: st
     const ev = evById.get(eventId);
     if (ev?.is_trip) continue;
     const isHost = ev?.creator_id === me;
+    const draft = drafts.has(eventId);
+    if (draft) {
+      const whenIdD = whenOpen.get(eventId);
+      const bits = ["Group chat"];
+      if (whenIdD) bits.push(`When works? · ${voters.get(whenIdD)?.size ?? 0} voted`);
+      if (!isHost) bits.push(`from ${c.hostName || c.senderName}`);
+      out.push({ eventId, cardId: c.id, title: c.eventTitle, line: bits.join(" · "), progress: null, unanswered: false, isHost, href: `/chat/${eventId}` });
+      if (out.length >= MAX) break;
+      continue;
+    }
     const unanswered = !isHost && c.status === "pending" && !c.maybe && !c.waitlisted;
     const goal = (ev?.goal_count as number | null) ?? null;
     const goalOpen = !!goal && !ev?.locked_at && !ev?.lapsed_at;
@@ -86,7 +105,7 @@ export async function loadOpenAsks(admin: Admin, cards: DigestCardData[], me: st
     if (whenId) bits.push(`When works? · ${voters.get(whenId)?.size ?? 0} voted`);
     if (!bits.length) bits.push(`${n} in`);
     if (!isHost) bits.push(`from ${c.hostName || c.senderName}`);
-    out.push({ eventId, cardId: c.id, title: c.eventTitle, line: bits.join(" · "), progress, unanswered, isHost });
+    out.push({ eventId, cardId: c.id, title: c.eventTitle, line: bits.join(" · "), progress, unanswered, isHost, href: `/event/${eventId}` });
     if (out.length >= MAX) break;
   }
   // Ones waiting on the viewer first.

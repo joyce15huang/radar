@@ -16,7 +16,8 @@ export function PlanMenu({ cardId, eventId, hasGuests = false }: { cardId: strin
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const label = hasGuests ? "Cancel plan" : "Remove from calendar";
+  // Hosting: removing the plan deletes it (cancels it for everyone when there are guests).
+  const label = hasGuests ? "Cancel plan" : "Delete plan";
 
   function close() {
     if (busy) return;
@@ -63,7 +64,7 @@ export function PlanMenu({ cardId, eventId, hasGuests = false }: { cardId: strin
             {confirming ? (
               <div className="space-y-2 p-2">
                 <p className="text-[14px] font-semibold text-neutral-900">
-                  {hasGuests ? "Cancel for everyone?" : "Remove from your calendar?"}
+                  {hasGuests ? "Cancel for everyone?" : "Delete this plan?"}
                 </p>
                 {error && <p className="text-[13px] font-medium text-rose-600">{error}</p>}
                 <div className="flex gap-2">
@@ -74,7 +75,7 @@ export function PlanMenu({ cardId, eventId, hasGuests = false }: { cardId: strin
                     className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-rose-600 text-[13px] font-semibold text-white transition hover:bg-rose-700 disabled:opacity-60"
                   >
                     {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    {hasGuests ? "Cancel plan" : "Remove"}
+                    {hasGuests ? "Cancel plan" : "Delete"}
                   </button>
                   <button
                     type="button"

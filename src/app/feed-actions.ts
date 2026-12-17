@@ -9,6 +9,7 @@ import type { CardStatus } from "@/lib/types";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { applyRsvp, promoteFromWaitlist, type RsvpResult } from "@/lib/capacity";
 import { checkTipping } from "@/lib/tipping";
+import { cancelEvent } from "@/app/event-actions";
 
 /**
  * Persists a card interaction from the feed. RLS already restricts writes to the
@@ -24,6 +25,23 @@ export async function updateCardStatus(id: string, status: CardStatus): Promise<
     const { data: card } = await admin.from("cards").select("type, user_id, event_id, content").eq("id", id).maybeSingle();
     if (card && card.user_id === actor.actorId && card.type === "social_invite" && card.event_id) {
       const content = (card.content ?? {}) as Record<string, string | null>;
+      const { data: ev } = await admin.from("events").select("creator_id, canceled_at").eq("id", card.event_id).maybeSingle();
+      const hosting = ev?.creator_id === actor.actorId;
+      // The host taking their own plan off their calendar deletes the plan (for everyone).
+      if (hosting && status === "dismissed") {
+        const res = await cancelEvent(card.event_id as string);
+        if (res.ok) {
+          // A Today post that became this plan stays up, just no longer linked to it.
+          await admin.from("open_posts").update({ event_id: null }).eq("event_id", card.event_id);
+        }
+        revalidatePath("/calendar");
+        revalidatePath("/today");
+        return { state: "declined" };
+      }
+      // Undo right after: bring the plan back.
+      if (hosting && status === "accepted" && ev?.canceled_at) {
+        await admin.from("events").update({ canceled_at: null }).eq("id", card.event_id);
+      }
       if (content.maybe) {
         const { maybe: _drop, ...rest } = content;
         void _drop;

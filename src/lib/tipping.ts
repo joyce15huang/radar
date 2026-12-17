@@ -33,9 +33,11 @@ export async function checkTipping(admin: Admin, eventId: string): Promise<Tippi
     lapsedAt: (ev.lapsed_at as string | null) ?? null,
     inCount: 0,
   };
+  // No goal: nothing to count or check (saves a query on every plan page).
+  if (!goal) return t;
   const info = await capInfo(admin, eventId);
   t.inCount = info.going;
-  if (!goal || t.lockedAt) return t;
+  if (t.lockedAt) return t;
 
   if (t.inCount >= goal) {
     const now = new Date().toISOString();

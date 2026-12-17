@@ -10,7 +10,7 @@ export default async function NewPlanPage({ searchParams }: { searchParams: Prom
   return (
     <main className="min-h-dvh bg-linen">
       <div className="mx-auto max-w-xl px-4 sm:px-6">
-        <PlanComposer initialKind={kind === "itinerary" ? "itinerary" : kind === "day" ? "day" : undefined} />
+        <PlanComposer initialKind={kind === "itinerary" ? "itinerary" : kind === "day" ? "day" : kind === "find" ? "find" : undefined} />
       </div>
     </main>
   );

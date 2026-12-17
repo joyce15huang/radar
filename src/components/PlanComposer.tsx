@@ -39,18 +39,20 @@ function dayOffset(n: number, tz: string): string {
  * a private plan for your calendar), pick a day + time or let them vote, then
  * add a place, note or a cost to split if you want.
  */
-export function PlanComposer({ initialKind }: { initialKind?: "day" | "itinerary" } = {}) {
+export function PlanComposer({ initialKind }: { initialKind?: "day" | "itinerary" | "find" } = {}) {
+  // Find a time (from the +): a group chat that votes on a time; it becomes a plan once decided.
+  const find = initialKind === "find";
   const router = useRouter();
   const tz = clientTimeZone();
   const days = useMemo(() => Array.from({ length: 3 }, (_, i) => dayOffset(i, tz)), [tz]);
 
-  const [kind, setKind] = useState<"day" | "itinerary">(initialKind ?? "day");
+  const [kind, setKind] = useState<"day" | "itinerary">(initialKind === "itinerary" ? "itinerary" : "day");
   const [title, setTitle] = useState("");
   const [friends, setFriends] = useState<FriendOption[]>([]);
   const [picked, setPicked] = useState<string[]>([]);
   const [query, setQuery] = useState("");
 
-  const [mode, setMode] = useState<"set" | "vote">("set");
+  const [mode, setMode] = useState<"set" | "vote">(find ? "vote" : "set");
   const [when, setWhen] = useState<WhenValue>({ date: days[0], start: "18:00", end: "20:00", allDay: false });
   const date = when.date;
   const time = when.allDay ? null : when.start;
@@ -84,7 +86,7 @@ export function PlanComposer({ initialKind }: { initialKind?: "day" | "itinerary
   }, []);
 
   const group = picked.length > 0;
-  const voting = group && mode === "vote";
+  const voting = (group || find) && mode === "vote";
   const q = query.trim().toLowerCase().replace(/^@/, "");
   // Typing 2+ letters also finds people you're not friends with yet.
   const [others, setOthers] = useState<FriendOption[]>([]);
@@ -132,13 +134,13 @@ export function PlanComposer({ initialKind }: { initialKind?: "day" | "itinerary
 
   const who =
     pickedFriends.length === 1 ? `@${pickedFriends[0].username}` : `${pickedFriends.length} friends`;
-  const cta = !group ? "Save plan" : voting ? `Ask ${who} to vote` : `Send to ${who}`;
+  const cta = voting ? (group ? `Start group chat with ${who}` : "Start group chat") : !group ? "Save plan" : `Send to ${who}`;
   const summary = !group
     ? whenText
       ? `${whenText} — just you for now`
       : "Pick a day"
     : voting
-      ? `They vote on ${options.filter((o) => o.trim()).length} times${feeCents ? ` · $${perPerson} each` : ""}`
+      ? `A group chat that votes on ${options.filter((o) => o.trim()).length} times · not on calendars until you make it a plan`
       : `${whenText}${feeCents ? ` · $${perPerson} each` : ""} — lands on their calendar to accept`;
 
   async function submit() {
@@ -152,6 +154,7 @@ export function PlanComposer({ initialKind }: { initialKind?: "day" | "itinerary
     }
 
     if (voting) {
+      if (!group) return setError("Pick who to ask.");
       const times = options.map((o) => o.trim()).filter(Boolean);
       if (times.length < 2) return setError("Add at least two times to vote on.");
       setSending(true);
@@ -168,6 +171,7 @@ export function PlanComposer({ initialKind }: { initialKind?: "day" | "itinerary
         hasTime: false,
         endsAt: null,
         recipientIds: picked,
+        draft: true,
       });
       if (!res.ok || !res.eventId) {
         setSending(false);
@@ -176,7 +180,8 @@ export function PlanComposer({ initialKind }: { initialKind?: "day" | "itinerary
       await createVote({ eventId: res.eventId, question: "When works?", options: times, kind: "when" });
       if (extras.length > 0) await setEventModules(res.eventId, extras);
       setSending(false);
-      return router.push(`/event/${res.eventId}`);
+      // Chat-first: the vote lives in the group chat.
+      return router.push(`/chat/${res.eventId}`);
     }
 
     if (!startsAt) return setError("Pick a day.");
@@ -217,7 +222,7 @@ export function PlanComposer({ initialKind }: { initialKind?: "day" | "itinerary
           <X className="h-5 w-5 text-neutral-900" />
         </Link>
         <span className="text-center text-sm font-semibold text-neutral-500">
-          {initialKind ? (kind === "itinerary" ? "New itinerary" : "New event") : "New plan"}
+          {find ? "Find a time" : initialKind ? (kind === "itinerary" ? "New itinerary" : "New event") : "New plan"}
         </span>
         <span />
       </div>
@@ -383,9 +388,11 @@ export function PlanComposer({ initialKind }: { initialKind?: "day" | "itinerary
                 </button>
               </div>
               <div className="flex items-center justify-end gap-3">
-                <button type="button" onClick={() => setMode("set")} className="shrink-0 text-[13px] font-bold text-fuchsia-800">
-                  Pick one time
-                </button>
+                {!find && (
+                  <button type="button" onClick={() => setMode("set")} className="shrink-0 text-[13px] font-bold text-fuchsia-800">
+                    Pick one time
+                  </button>
+                )}
               </div>
             </div>
           ) : (

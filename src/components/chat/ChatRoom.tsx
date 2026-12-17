@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { ArrowUp, ChevronLeft, ImagePlus, Loader2, Lock, Megaphone, X } from "lucide-react";
+import { ArrowUp, ChartColumnBig, ChevronLeft, ImagePlus, Loader2, Lock, Megaphone, X } from "lucide-react";
 import { uploadChatPhoto } from "@/lib/chatImage";
 import { initials } from "@/lib/cardTypes";
 
@@ -38,6 +38,12 @@ export interface RoomProps {
   canAnnounce?: boolean;
   onSend: (body: string, imagePath: string | null, announce: boolean) => Promise<string | null>;
   onDelete?: (id: string) => Promise<void>;
+  /** Cards woven into the conversation by time (votes). */
+  extras?: { key: string; createdAt: string; node: ReactNode }[];
+  /** Shows a Start a vote button by the composer. */
+  onStartVote?: () => void;
+  /** A sheet over the room (the new-vote form). */
+  overlay?: ReactNode;
 }
 
 const TONES = ["bg-[#2F7D6D]", "bg-[#7C5CFF]", "bg-[#B07A4F]", "bg-[#D97706]", "bg-[#3B82F6]", "bg-fuchsia-700"];
@@ -80,10 +86,24 @@ export function ChatRoom(p: RoomProps) {
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && nearBottom.current) el.scrollTop = el.scrollHeight;
-  }, [p.messages.length]);
+  }, [p.messages.length, p.extras?.length]);
 
   const items: ReactNode[] = [];
+  // Extras (vote cards) go in by time, between messages.
+  const extras = [...(p.extras ?? [])].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  let ex = 0;
+  const flushExtras = (before: number) => {
+    while (ex < extras.length && Date.parse(extras[ex].createdAt) <= before) {
+      items.push(
+        <li key={`x-${extras[ex].key}`} className="my-2.5">
+          {extras[ex].node}
+        </li>,
+      );
+      ex++;
+    }
+  };
   p.messages.forEach((m, i) => {
+    flushExtras(Date.parse(m.createdAt));
     const prev = p.messages[i - 1];
     const next = p.messages[i + 1];
     const t = Date.parse(m.createdAt);
@@ -143,6 +163,8 @@ export function ChatRoom(p: RoomProps) {
     );
   });
 
+  flushExtras(Infinity);
+
   const lastMine = [...p.messages].reverse().find((m) => m.isMine);
   const lastIsMine = p.messages.length > 0 && p.messages[p.messages.length - 1].isMine;
 
@@ -193,7 +215,7 @@ export function ChatRoom(p: RoomProps) {
         className="flex flex-1 flex-col overflow-y-auto overscroll-contain px-3 pb-3"
       >
         <ul className="mt-auto pt-3">
-          {p.messages.length === 0 && p.empty && <li className="py-10 text-center text-[14px] text-neutral-500">{p.empty}</li>}
+          {p.messages.length === 0 && !extras.length && p.empty && <li className="py-10 text-center text-[14px] text-neutral-500">{p.empty}</li>}
           {items}
           {lastIsMine && lastMine && p.readLabel && (
             <li className="mt-1 pr-1 text-right text-[11px] font-medium text-neutral-500">{p.readLabel}</li>
@@ -209,6 +231,7 @@ export function ChatRoom(p: RoomProps) {
       ) : (
         <Composer {...p} onSent={() => (nearBottom.current = true)} />
       )}
+      {p.overlay}
     </div>
   );
 }
@@ -218,6 +241,7 @@ function Composer({
   canAnnounce,
   onSend,
   onSent,
+  onStartVote,
 }: RoomProps & { onSent: () => void }) {
   const [body, setBody] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -291,6 +315,17 @@ function Composer({
         >
           <ImagePlus className="h-[18px] w-[18px]" />
         </button>
+        {onStartVote && (
+          <button
+            type="button"
+            onClick={onStartVote}
+            aria-label="Start a vote"
+            title="Start a vote"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-neutral-200/80 text-neutral-800"
+          >
+            <ChartColumnBig className="h-[18px] w-[18px]" />
+          </button>
+        )}
         {canAnnounce && (
           <button
             type="button"

@@ -1,5 +1,6 @@
 "use client";
 
+import { readApi } from "@/lib/readApi";
 import { PlanSectionHeader, AddRow, PLAN_CARD, IN_CARD_FORM } from "./PlanSection";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -15,7 +16,6 @@ import {
   Users,
 } from "lucide-react";
 import {
-  listTasks,
   addTask,
   updateTask,
   deleteTask,
@@ -35,7 +35,8 @@ export function TaskSection({ eventId, canRemove = false }: { eventId: string; c
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
   const reload = useCallback(() => {
-    listTasks(eventId)
+    // Through /api/read, not as a server action: those run one at a time and would hold up taps.
+    readApi("listTasks", eventId)
       .then(setData)
       .catch(() => setData({ people: [], tasks: [] }));
   }, [eventId]);

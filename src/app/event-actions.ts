@@ -1,5 +1,6 @@
 "use server";
 
+import { notify } from "@/lib/push";
 import { capInfo, promoteFromWaitlist, NEEDS_0041 } from "@/lib/capacity";
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -429,9 +430,15 @@ export async function updateHostEvent(input: {
     .select("id, user_id, content, status, type")
     .eq("event_id", input.eventId)
     .neq("type", "event_update");
+  // A draft (a Find a time group chat) becomes a real plan once it has a date.
+  let published = false;
   for (const card of cards ?? []) {
     const prev = ((card.content ?? {}) as Record<string, string | null>) ?? {};
     const content: Record<string, string | null> = { ...prev, eventTime: when, hostName };
+    if (startsAt && prev.draft === "true") {
+      delete content.draft;
+      published = true;
+    }
     if (startsAt) content.startsAt = startsAt;
     else delete content.startsAt;
     if (loc) content.location = loc;
@@ -451,6 +458,20 @@ export async function updateHostEvent(input: {
       else delete content.endsAt;
     }
     await admin.from("cards").update({ title, content }).eq("id", card.id as string);
+  }
+
+  if (published) {
+    const ids = (cards ?? [])
+      .filter((c) => c.user_id !== actorId && c.status !== "dismissed" && c.type === "social_invite")
+      .map((c) => c.user_id as string);
+    if (ids.length)
+      notify(ids, {
+        title: `It's a plan: ${title}`,
+        body: `${when} · are you in?`,
+        url: `/event/${input.eventId}`,
+        tag: `invite-${input.eventId}`,
+        answerEventId: input.eventId,
+      });
   }
 
   // Nothing guests would see changed (e.g. only the end time / pay handles):

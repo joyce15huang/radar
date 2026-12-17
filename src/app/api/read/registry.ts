@@ -13,6 +13,9 @@ import { listRides } from "@/app/carpool-actions";
 import { getPostSocial } from "@/app/photo-actions";
 import { planGuestCount } from "@/app/event-actions";
 import { getPostThread } from "@/app/open-post-actions";
+import { listTasks } from "@/app/task-actions";
+import { listLedger } from "@/app/expense-actions";
+import { getVotes } from "@/app/vote-actions";
 
 export const READS = {
   chatsBadge,
@@ -25,5 +28,8 @@ export const READS = {
   getPostSocial,
   planGuestCount,
   getPostThread,
+  listTasks,
+  listLedger,
+  getVotes,
 };
 export type ReadName = keyof typeof READS;

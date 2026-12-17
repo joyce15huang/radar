@@ -47,18 +47,27 @@ export function ProfileHeader({
             </h1>
             {data.verified && <BadgeCheck className="h-5 w-5 text-sky-500" aria-label="Verified" />}
           </div>
+          {/* Their Instagram, right under the name (same handle shown on guest lists). */}
+          {data.links.instagram && (
+            <a
+              href={`https://instagram.com/${data.links.instagram.replace(/^@/, "")}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-0.5 inline-flex items-center gap-1 text-[14px] font-semibold text-neutral-600 hover:text-neutral-900"
+            >
+              <AtSign className="h-3.5 w-3.5" />
+              {data.links.instagram.replace(/^@/, "")}
+            </a>
+          )}
 
           {data.bio && (
             <p className="mt-1 text-sm leading-relaxed text-neutral-600 dark:text-neutral-300">{data.bio}</p>
           )}
 
-          {(data.links.website || data.links.instagram || data.links.twitter) && (
+          {(data.links.website || data.links.twitter) && (
             <div className="mt-2 flex flex-wrap gap-2">
               {data.links.website && (
                 <LinkChip href={data.links.website} icon={<Globe className="h-3.5 w-3.5" />} label={hostname(data.links.website)} />
-              )}
-              {data.links.instagram && (
-                <LinkChip href={`https://instagram.com/${data.links.instagram}`} icon={<AtSign className="h-3.5 w-3.5" />} label={`${data.links.instagram} · IG`} />
               )}
               {data.links.twitter && (
                 <LinkChip href={`https://x.com/${data.links.twitter}`} icon={<AtSign className="h-3.5 w-3.5" />} label={`${data.links.twitter} · X`} />

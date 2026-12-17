@@ -15,6 +15,8 @@ export interface Vote {
   /** "when": the plan's time vote, shown first; locking it in leads to setting the time. */
   kind: VoteKind;
   question: string;
+  /** When it was started: where it sits in the chat. */
+  createdAt: string;
   by: string;
   byName: string;
   closesAt: string | null;

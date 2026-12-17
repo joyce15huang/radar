@@ -37,7 +37,14 @@ export default async function CalendarPage() {
   // already happened are left out.
   // Invites from people you're not friends with wait in the Inbox instead.
   const friends = await friendIdSet(createAdminClient(), actorId);
+  // Find a time group chats aren't plans yet: off the calendar, pinned on top as open asks instead.
+  const isDraft = (r: unknown) => ((r as CardRow).content as Record<string, unknown> | null)?.draft === "true";
+  const drafts = (rows ?? [])
+    .filter((r) => isDraft(r) && !isStrangerInvite(r as CardRow, actorId, friends))
+    .map((r) => rowToCard(r as CardRow))
+    .filter((c): c is DigestCardData => c !== null && (c.status === "accepted" || c.status === "pending"));
   const all = (rows ?? [])
+    .filter((r) => !isDraft(r))
     .filter((r) => !isStrangerInvite(r as CardRow, actorId, friends))
     .map((r) => rowToCard(r as CardRow))
     .filter((c): c is DigestCardData => c !== null)
@@ -84,7 +91,7 @@ export default async function CalendarPage() {
     .sort((a, b) => startKey(b) - startKey(a) || byCreated(b, a));
 
   // Plans still gathering answers, pinned on top.
-  const asks = await loadOpenAsks(createAdminClient(), upcoming, actorId, tz).catch(() => []);
+  const asks = await loadOpenAsks(createAdminClient(), [...drafts, ...upcoming], actorId, tz, new Set(drafts.map((c) => (c.type === "social_invite" ? c.eventId ?? "" : "")))).catch(() => []);
 
   const monthLabel = new Date().toLocaleDateString("en-US", { timeZone: tz, month: "long", year: "numeric" });
 

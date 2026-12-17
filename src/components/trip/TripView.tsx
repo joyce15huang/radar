@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ChevronRight, Loader2, MessageCircle, PenLine } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, MessageCircle, PenLine } from "lucide-react";
 import { clientTimeZone } from "@/lib/localDateTime";
 import { addDays, tripLabel } from "@/lib/itinerary";
 import { buildSchedule, type Leg, type PlanItem, type Stay } from "@/lib/trip";
@@ -158,8 +158,61 @@ export function TripView({
     </header>
   );
 
+  // Swipe left / right on the content to move between tabs (not while typing or dragging).
+  const swipe = useRef<{ x: number; y: number; t: number } | null>(null);
+  const go = (dir: 1 | -1) => {
+    const i = tabs.findIndex(([k]) => k === shown);
+    const next = tabs[i + dir];
+    if (!next) return;
+    setTab(next[0]);
+    setEditStay(null);
+    setEditItem(null);
+  };
+  const swipeHandlers = {
+    onTouchStart: (e: React.TouchEvent) => {
+      const el = e.target as HTMLElement;
+      if (el.closest("input, textarea, [contenteditable='true'], [data-noswipe], .touch-none, [role='dialog']")) {
+        swipe.current = null;
+        return;
+      }
+      swipe.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
+    },
+    onTouchEnd: (e: React.TouchEvent) => {
+      const s = swipe.current;
+      swipe.current = null;
+      if (!s) return;
+      const dx = e.changedTouches[0].clientX - s.x;
+      const dy = e.changedTouches[0].clientY - s.y;
+      if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.8 && Date.now() - s.t < 700) go(dx < 0 ? 1 : -1);
+    },
+  };
+
   return (
     <div className="space-y-5">
+      <div className="-mb-3 flex h-12 items-center">
+        {editing ? (
+          <button
+            type="button"
+            aria-label="Back to the trip"
+            onClick={() => {
+              setEditing(false);
+              setEditStay(null);
+              setEditItem(null);
+            }}
+            className="-ml-2 flex h-11 w-11 items-center justify-center rounded-full text-neutral-900 transition hover:bg-neutral-200/60"
+          >
+            <ChevronLeft className="h-6 w-6" strokeWidth={2.2} />
+          </button>
+        ) : (
+          <Link
+            href="/calendar"
+            aria-label="Back to Calendar"
+            className="-ml-2 flex h-11 w-11 items-center justify-center rounded-full text-neutral-900 transition hover:bg-neutral-200/60"
+          >
+            <ChevronLeft className="h-6 w-6" strokeWidth={2.2} />
+          </Link>
+        )}
+      </div>
       {header}
 
       {editing ? (
@@ -209,7 +262,7 @@ export function TripView({
           ))}
         </div>
 
-        <div className="pt-4">
+        <div className="min-h-[50vh] pt-4" {...swipeHandlers}>
           {shown === "schedule" &&
             (editing ? (
               <ScheduleEdit eventId={eventId} start={start} days={days} stays={stays} legs={legs} plans={plans} onOpenBooking={openBooking} />
@@ -260,9 +313,11 @@ export function TripView({
                 {stays.length + legs.length + plans.length === 0 && <p className="text-[14px] text-neutral-400">Nothing booked yet.</p>}
               </div>
             ))}
-          {shown === "tasks" && tasks}
-          {shown === "guests" && people}
-          {shown === "costs" && costs}
+          {/* Kept mounted from the start (just hidden): their data loads alongside the page,
+              once, so switching tabs is instant, like Bookings. */}
+          <div hidden={shown !== "tasks"}>{tasks}</div>
+          <div hidden={shown !== "guests"}>{people}</div>
+          <div hidden={shown !== "costs"}>{costs}</div>
         </div>
       </div>
 

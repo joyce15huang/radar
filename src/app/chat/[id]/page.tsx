@@ -27,10 +27,14 @@ export default async function ChatPage({
   if (peer && !thread) notFound();
 
   const admin = createAdminClient();
-  const [{ data: ev }, { data: going }] = await Promise.all([
+  const [{ data: ev }, { data: going }, { data: mine }, { count: onIt }] = await Promise.all([
     admin.from("events").select("title, event_time, creator_id").eq("id", id).maybeSingle(),
     admin.from("cards").select("user_id").eq("event_id", id).eq("type", "social_invite").eq("status", "accepted").limit(50),
+    admin.from("cards").select("content").eq("event_id", id).eq("user_id", actor.actorId).eq("type", "social_invite").limit(1).maybeSingle(),
+    admin.from("cards").select("id", { count: "exact", head: true }).eq("event_id", id).eq("type", "social_invite").neq("status", "dismissed"),
   ]);
+  // Find a time: a group chat that isn't a plan yet.
+  const draft = ((mine?.content ?? {}) as Record<string, unknown>).draft === "true";
   const goingIds = [...new Set([...(going ?? []).map((g) => g.user_id as string), ev?.creator_id as string].filter(Boolean))];
   const others = goingIds.filter((x) => x !== actor.actorId).slice(0, 2);
   const { data: profs } = others.length
@@ -44,8 +48,17 @@ export default async function ChatPage({
       eventId={id}
       peer={peer}
       title={thread ? thread.otherName : title}
-      subtitle={thread ? `Private · ${title}` : [`${goingIds.length} going`, ev?.event_time].filter(Boolean).join(" · ")}
+      subtitle={
+        thread
+          ? `Private · ${title}`
+          : draft
+            ? `Group chat · ${onIt ?? goingIds.length} people · not a plan yet`
+            : [`${goingIds.length} going`, ev?.event_time].filter(Boolean).join(" · ")
+      }
       faces={thread ? [{ id: thread.otherId, name: thread.otherName }] : faces}
+      me={actor.actorId}
+      isHost={ev?.creator_id === actor.actorId}
+      draft={draft}
     />
   );
 }

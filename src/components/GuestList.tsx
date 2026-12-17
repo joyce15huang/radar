@@ -6,7 +6,7 @@ import { AtSign, ChevronDown } from "lucide-react";
 import { readApi } from "@/lib/readApi";
 import type { Attendee, EventRoster } from "@/lib/roster";
 
-const TONES = [
+export const TONES = [
   "bg-fuchsia-700 text-white",
   "bg-amber-500 text-neutral-900",
   "bg-sky-500 text-neutral-900",
@@ -27,14 +27,22 @@ const STATUS: Record<Attendee["status"], { label: string; cls: string }> = {
 export function GuestList({
   eventId,
   onCounts,
+  roster: given,
+  query = "",
 }: {
   eventId: string;
+  /** Already loaded by the caller (skips the fetch). */
+  roster?: EventRoster | null;
+  /** Filter by name or handle (the full-list search). */
+  query?: string;
   onCounts?: (going: number, invited: number, waitlist: number, capacity: number | null, maybe: number) => void;
 }) {
-  const [roster, setRoster] = useState<EventRoster | null | "loading">("loading");
-  const [all, setAll] = useState(false);
+  const [fetched, setRoster] = useState<EventRoster | null | "loading">("loading");
+  const roster = given !== undefined ? given : fetched;
+  const [all, setAll] = useState(given !== undefined);
 
   useEffect(() => {
+    if (given !== undefined) return;
     let live = true;
     readApi("getEventRoster", eventId)
       .then((r) => {
@@ -46,7 +54,7 @@ export function GuestList({
     return () => {
       live = false;
     };
-  }, [eventId, onCounts]);
+  }, [eventId, onCounts, given]);
 
   if (roster === "loading") {
     return (
@@ -61,7 +69,10 @@ export function GuestList({
     );
   }
 
-  const people = roster ? [...roster.going, ...(roster.waitlist ?? []), ...roster.invited, ...roster.declined] : [];
+  const q = query.trim().toLowerCase().replace(/^@/, "");
+  const people = (roster ? [...roster.going, ...(roster.waitlist ?? []), ...roster.invited, ...roster.declined] : []).filter(
+    (p) => !q || `${p.displayName ?? ""} ${p.name}`.toLowerCase().replace(/@/g, "").includes(q),
+  );
   const visible = all ? people : people.slice(0, COLLAPSED);
 
   return (

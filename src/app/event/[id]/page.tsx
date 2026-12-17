@@ -19,6 +19,7 @@ import { VoteSection } from "@/components/VoteSection";
 import { loadVotes } from "@/lib/voteServer";
 import { AskStatus, ItsOn } from "@/components/AskStatus";
 import { checkTipping } from "@/lib/tipping";
+import { getEventRoster } from "@/app/roster-actions";
 import { capInfo } from "@/lib/capacity";
 import { getGameHeadcount } from "@/app/team-actions";
 import { TeamGamePanel } from "@/components/team/TeamGamePanel";
@@ -107,6 +108,25 @@ export default async function EventPage({
   // (Only the invite card — "details updated" / nudge notes share the event_id.)
   if (!isHost && !myCard) notFound();
 
+  // Everything else that needs only the event row starts now, together (one wait, not one per query).
+  const hostP = isHost
+    ? Promise.resolve(null)
+    : Promise.resolve(admin.from("profiles").select("username, email").eq("id", ev.creator_id).maybeSingle()).then((r) => r.data);
+  // Anyone besides the host on the plan yet? (Cancel plan vs Remove from calendar.)
+  const hasGuestsP = isHost
+    ? Promise.resolve(
+        admin
+          .from("cards")
+          .select("id", { count: "exact", head: true })
+          .eq("event_id", id)
+          .neq("user_id", ev.creator_id)
+          .neq("type", "event_update")
+          .neq("status", "dismissed"),
+      ).then((r) => (r.count ?? 0) > 0)
+    : Promise.resolve(false);
+  // The guest list arrives with the page (no second loading state for Guests).
+  const rosterP = getEventRoster(id).catch(() => null);
+
   // A trip's pieces start loading now, alongside the rest of the page.
   const isTripEvent = !!(tripRow as { is_trip?: boolean } | null)?.is_trip;
   const tripP = isTripEvent
@@ -151,13 +171,9 @@ export default async function EventPage({
           : "none";
   const hasTime = ev.starts_at ? /T\d\d:\d\d/.test(ev.starts_at) : false;
 
+  const [hp, hasGuests, roster] = await Promise.all([hostP, hasGuestsP, rosterP]);
   let hostName = isHost ? "you" : "the host";
   if (!isHost) {
-    const { data: hp } = await admin
-      .from("profiles")
-      .select("username, email")
-      .eq("id", ev.creator_id)
-      .maybeSingle();
     hostName = hp?.username
       ? `@${hp.username}`
       : ((hp?.email as string | null)?.split("@")[0] ?? "the host");
@@ -246,19 +262,6 @@ export default async function EventPage({
     waitlistCount: cap.waitlisted.length,
   };
 
-  // Anyone besides the host on the plan yet? (Changes the add-ons copy.)
-  let hasGuests = false;
-  if (isHost) {
-    const { count } = await admin
-      .from("cards")
-      .select("id", { count: "exact", head: true })
-      .eq("event_id", id)
-      .neq("user_id", ev.creator_id)
-      .neq("type", "event_update")
-      .neq("status", "dismissed");
-    hasGuests = (count ?? 0) > 0;
-  }
-
   const people = (
     <PeopleSection
       eventId={id}
@@ -267,6 +270,7 @@ export default async function EventPage({
       isHost={isHost}
       allowReinvite={allowReinvite}
       editing={editing}
+      initialRoster={roster}
     />
   );
   // The chat opens full screen, like any messaging app.
@@ -293,15 +297,7 @@ export default async function EventPage({
     return (
       <main className="min-h-dvh bg-linen">
         <div className="mx-auto min-h-dvh max-w-xl px-4 pb-16 pt-3 sm:px-6 sm:pt-6">
-          <div className="mb-2 flex h-12 items-center">
-            <Link
-              href="/calendar"
-              aria-label="Back to Calendar"
-              className="-ml-2 flex h-11 w-11 items-center justify-center rounded-full text-neutral-900 transition hover:bg-neutral-200/60"
-            >
-              <ChevronLeft className="h-6 w-6" strokeWidth={2.2} />
-            </Link>
-          </div>
+          {/* The back arrow lives in TripView: in Edit it returns to the trip, not the calendar. */}
           <TripView
             eventId={id}
             title={title}
@@ -372,14 +368,27 @@ export default async function EventPage({
       <div className="mx-auto min-h-dvh max-w-xl px-4 pb-16 pt-3 sm:px-6 sm:pt-6">
         <div className="mb-2 flex h-12 items-center justify-between">
           <Link
-            href="/calendar"
-            aria-label="Back to Calendar"
+            href={editing ? `/event/${id}` : "/calendar"}
+            replace={editing}
+            scroll={!editing}
+            aria-label={editing ? "Back to the plan" : "Back to Calendar"}
             className="-ml-2 flex h-11 w-11 items-center justify-center rounded-full text-neutral-900 transition hover:bg-neutral-200/60"
           >
             <ChevronLeft className="h-6 w-6" strokeWidth={2.2} />
           </Link>
+          <div className="flex items-center gap-2">
+          {/* Chat: a small icon up top, same as on a trip (not in Edit). */}
+          {!editing && (
+            <Link
+              href={`/chat/${id}`}
+              aria-label="Chat"
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-neutral-200 bg-white text-neutral-900 transition hover:bg-neutral-100"
+            >
+              <MessageCircle className="h-[18px] w-[18px]" />
+            </Link>
+          )}
           {isHost && (
-            <div className="flex items-center gap-2">
+            <>
             {editing ? (
               <Link
                 href={`/event/${id}`}
@@ -400,8 +409,9 @@ export default async function EventPage({
               </Link>
             )}
             {myCard?.id && <PlanMenu cardId={myCard.id as string} eventId={id} hasGuests={hasGuests} />}
-            </div>
+            </>
           )}
+          </div>
         </div>
 
         {tipping?.lockedAt && amIn && !isPast && (
@@ -438,7 +448,6 @@ export default async function EventPage({
                 />
               )}
               {hasMod("expenses") && <LedgerSection eventId={id} canRemove={editing} />}
-              {chat}
 
               <details className="group rounded-2xl bg-white shadow-[0_1px_2px_rgba(0,0,0,0.05)]">
                 <summary className="flex min-h-[52px] cursor-pointer list-none items-center justify-between px-4 text-[15px] font-medium text-neutral-900 [&::-webkit-details-marker]:hidden">
@@ -459,6 +468,19 @@ export default async function EventPage({
           <>
             <EventHeader data={headerData} editing={editing} openWhen={sp.when === "1"} />
             <div className="space-y-8">
+              {(myCard?.content as Record<string, unknown> | null)?.draft === "true" && (
+                <Link
+                  href={`/chat/${id}`}
+                  className="flex items-center gap-3 rounded-[18px] bg-fuchsia-50 px-4 py-3.5 text-neutral-900"
+                >
+                  <MessageCircle className="h-5 w-5 shrink-0 text-fuchsia-800" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[15px] font-bold">Not a plan yet</span>
+                    <span className="block text-[13px] text-neutral-600">Deciding in the group chat · off calendars until it has a date</span>
+                  </span>
+                  <OpenArrow className="h-5 w-5 shrink-0 text-neutral-400" />
+                </Link>
+              )}
               {/* Finding a time: the vote leads the page until it's decided. */}
               {!team && <VoteSection eventId={id} votes={whenVotes} me={actorId} isHost={isHost} whenOnly />}
               {!team && tipping && <AskStatus eventId={id} t={tipping} isHost={isHost} editing={editing} />}
@@ -478,13 +500,13 @@ export default async function EventPage({
                   }}
                 />
               )}
-              {!team && <VoteSection eventId={id} votes={otherVotes} me={actorId} isHost={isHost} />}
+              {/* Votes are started from chat now; any already on the plan still show here. */}
+              {!team && otherVotes.length > 0 && <VoteSection eventId={id} votes={otherVotes} me={actorId} isHost={isHost} canStart={false} />}
               {!team && people}
               {editing && <AddSectionBar eventId={id} modules={modules} hasGuests={hasGuests} />}
               {hasMod("carpool") && <CarpoolSection eventId={id} canRemove={editing} />}
               {hasMod("tasks") && <TaskSection eventId={id} canRemove={editing} />}
               {hasMod("expenses") && <LedgerSection eventId={id} canRemove={editing} />}
-              {chat}
             </div>
           </>
         )}
