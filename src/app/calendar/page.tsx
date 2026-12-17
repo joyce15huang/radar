@@ -12,6 +12,8 @@ import { friendIdSet, isStrangerInvite } from "@/lib/friendIds";
 import type { DigestCardData } from "@/lib/types";
 import { cleanItinerary, addDays, type Trip } from "@/lib/itinerary";
 import { dayInTz } from "@/lib/calendarSort";
+import { OpenAsks } from "@/components/OpenAsks";
+import { loadOpenAsks } from "@/lib/openAsks";
 
 export default async function CalendarPage() {
   const actor = await getActor();
@@ -81,6 +83,9 @@ export default async function CalendarPage() {
     .filter((c) => isPast(c))
     .sort((a, b) => startKey(b) - startKey(a) || byCreated(b, a));
 
+  // Plans still gathering answers, pinned on top.
+  const asks = await loadOpenAsks(createAdminClient(), upcoming, actorId, tz).catch(() => []);
+
   const monthLabel = new Date().toLocaleDateString("en-US", { timeZone: tz, month: "long", year: "numeric" });
 
   return (
@@ -88,6 +93,7 @@ export default async function CalendarPage() {
       <div className="mx-auto min-h-dvh max-w-xl px-4 pb-44 pt-6 sm:px-6 sm:pt-10">
         <TabNav />
         <InstallPrompt />
+        <OpenAsks asks={asks} />
         <CalendarView upcoming={upcoming} past={past} tz={tz} viewerId={actorId} trips={trips} monthLabel={monthLabel} />
       </div>
       <EventFormFab />

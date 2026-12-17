@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Pencil } from "lucide-react";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getActor } from "@/lib/actor";
 import { EventActions } from "@/components/EventActions";
@@ -14,7 +14,11 @@ import { EventFeePanel } from "@/components/EventFeePanel";
 import { PostComposer } from "@/components/PostComposer";
 import { AddSectionBar } from "@/components/SectionControls";
 import { EventPhotos } from "@/components/EventPhotos";
-import { RemoveFromCalendar } from "@/components/RemoveFromCalendar";
+import { PlanMenu } from "@/components/PlanMenu";
+import { VoteSection } from "@/components/VoteSection";
+import { loadVotes } from "@/lib/voteServer";
+import { AskStatus, ItsOn } from "@/components/AskStatus";
+import { checkTipping } from "@/lib/tipping";
 import { capInfo } from "@/lib/capacity";
 import { getGameHeadcount } from "@/app/team-actions";
 import { TeamGamePanel } from "@/components/team/TeamGamePanel";
@@ -53,8 +57,14 @@ interface EventRow {
  * carpool, tasks, and comments modules will each land as another section here.
  * Authorized: only the host or someone on the guest list may view it.
  */
-export default async function EventPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
+export default async function EventPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ edit?: string; when?: string; on?: string }>;
+}) {
+  const [{ id }, sp] = await Promise.all([params, searchParams]);
   const actor = await getActor();
   if (!actor) redirect("/login");
   const { actorId } = actor;
@@ -90,6 +100,8 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
   if (!ev) notFound();
 
   const isHost = ev.creator_id === actorId;
+  // Everyone sees the same plan; only the host gets an Edit button, and edits happen in Edit mode.
+  const editing = isHost && sp.edit === "1";
 
   // Authorize: host, or someone who holds an invite card for this event.
   // (Only the invite card — "details updated" / nudge notes share the event_id.)
@@ -111,6 +123,11 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
       )
     : Promise.resolve(0);
 
+  // Votes ("Where are we staying?"), loading alongside the rest. [] before migration 0055.
+  const votesP = isTripEvent ? Promise.resolve([]) : loadVotes(admin, id);
+  // The goal ("on at 4 by Fri"): locks or lapses here if it's due. null before 0056.
+  const tippingP = isTripEvent ? Promise.resolve(null) : checkTipping(admin, id);
+
   const myContent = (myCard?.content ?? {}) as Record<string, string | null>;
   const feePaid = myContent.feePaid === "true";
   const feeCents = ev.fee_cents ?? 0;
@@ -122,17 +139,19 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
   // Guest limit + waitlist (no limit until migration 0041 runs).
   // Team game/practice: In/Maybe/Out + headcount replace the RSVP and guest list.
   const myWaitIdx = myCard ? cap.waitlisted.findIndex((w) => w.cardId === myCard.id) : -1;
-  const rsvpStatus: "accepted" | "pending" | "waitlisted" | "none" =
+  const rsvpStatus: "accepted" | "maybe" | "pending" | "waitlisted" | "none" =
     myCard?.status === "accepted"
       ? "accepted"
       : myWaitIdx >= 0
         ? "waitlisted"
         : myCard?.status === "pending"
-          ? "pending"
+          ? (myCard.content as Record<string, unknown> | null)?.maybe === "true"
+            ? "maybe"
+            : "pending"
           : "none";
   const hasTime = ev.starts_at ? /T\d\d:\d\d/.test(ev.starts_at) : false;
 
-  let hostName = "the host";
+  let hostName = isHost ? "you" : "the host";
   if (!isHost) {
     const { data: hp } = await admin
       .from("profiles")
@@ -247,6 +266,7 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
       canInvite={isHost || (isGuest && allowReinvite)}
       isHost={isHost}
       allowReinvite={allowReinvite}
+      editing={editing}
     />
   );
   // The chat opens full screen, like any messaging app.
@@ -333,21 +353,24 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
             tasks={<TaskSection eventId={id} canRemove={isHost} />}
             openTasks={openTasks}
             costs={<LedgerSection eventId={id} canRemove={isHost} />}
+            menu={isHost && myCard?.id ? <PlanMenu cardId={myCard.id as string} eventId={id} hasGuests={hasGuests} /> : null}
           />
-          {isHost && myCard?.id && (
-            <div className="mt-10">
-              <RemoveFromCalendar cardId={myCard.id as string} eventId={id} hasGuests={hasGuests} />
-            </div>
-          )}
         </div>
       </main>
     );
   }
 
+  // Awaited only here, so the votes load alongside everything above.
+  const allVotes = await votesP;
+  const whenVotes = allVotes.filter((v) => v.kind === "when");
+  const otherVotes = allVotes.filter((v) => v.kind !== "when");
+  const tipping = await tippingP;
+  const amIn = isHost || myCard?.status === "accepted";
+
   return (
     <main className="min-h-dvh bg-linen">
       <div className="mx-auto min-h-dvh max-w-xl px-4 pb-16 pt-3 sm:px-6 sm:pt-6">
-        <div className="mb-2 flex h-12 items-center">
+        <div className="mb-2 flex h-12 items-center justify-between">
           <Link
             href="/calendar"
             aria-label="Back to Calendar"
@@ -355,7 +378,35 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
           >
             <ChevronLeft className="h-6 w-6" strokeWidth={2.2} />
           </Link>
+          {isHost && (
+            <div className="flex items-center gap-2">
+            {editing ? (
+              <Link
+                href={`/event/${id}`}
+                replace
+                scroll={false}
+                className="inline-flex h-10 items-center rounded-full bg-neutral-900 px-5 text-[14px] font-semibold text-white transition hover:bg-neutral-700"
+              >
+                Done
+              </Link>
+            ) : (
+              <Link
+                href={`/event/${id}?edit=1`}
+                replace
+                scroll={false}
+                className="inline-flex h-10 items-center gap-1.5 rounded-full bg-white px-4 text-[14px] font-semibold text-neutral-900 shadow-[0_1px_2px_rgba(0,0,0,0.06)] transition hover:bg-neutral-50"
+              >
+                <Pencil className="h-3.5 w-3.5" /> Edit
+              </Link>
+            )}
+            {myCard?.id && <PlanMenu cardId={myCard.id as string} eventId={id} hasGuests={hasGuests} />}
+            </div>
+          )}
         </div>
+
+        {tipping?.lockedAt && amIn && !isPast && (
+          <ItsOn eventId={id} title={title} when={when} inCount={tipping.inCount} lockedAt={tipping.lockedAt} force={sp.on === "1"} />
+        )}
 
         {isPast ? (
           <>
@@ -386,7 +437,7 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
                   note={title}
                 />
               )}
-              {hasMod("expenses") && <LedgerSection eventId={id} canRemove={isHost} />}
+              {hasMod("expenses") && <LedgerSection eventId={id} canRemove={editing} />}
               {chat}
 
               <details className="group rounded-2xl bg-white shadow-[0_1px_2px_rgba(0,0,0,0.05)]">
@@ -395,19 +446,22 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
                   <ChevronRight className="h-4 w-4 text-neutral-500 transition group-open:rotate-90" />
                 </summary>
                 <div className="space-y-8 border-t border-neutral-100 p-4">
-                  <EventHeader data={headerData} />
+                  <EventHeader data={headerData} editing={editing} />
                   {itinerarySection}
                   {people}
-                  {hasMod("carpool") && <CarpoolSection eventId={id} canRemove={isHost} />}
-                  {hasMod("tasks") && <TaskSection eventId={id} canRemove={isHost} />}
+                  {hasMod("carpool") && <CarpoolSection eventId={id} canRemove={editing} />}
+                  {hasMod("tasks") && <TaskSection eventId={id} canRemove={editing} />}
                 </div>
               </details>
             </div>
           </>
         ) : (
           <>
-            <EventHeader data={headerData} />
+            <EventHeader data={headerData} editing={editing} openWhen={sp.when === "1"} />
             <div className="space-y-8">
+              {/* Finding a time: the vote leads the page until it's decided. */}
+              {!team && <VoteSection eventId={id} votes={whenVotes} me={actorId} isHost={isHost} whenOnly />}
+              {!team && tipping && <AskStatus eventId={id} t={tipping} isHost={isHost} editing={editing} />}
               {itinerarySection}
               {team && <TeamGamePanel eventId={id} data={team} />}
               {isGuest && !team && (
@@ -424,19 +478,15 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
                   }}
                 />
               )}
+              {!team && <VoteSection eventId={id} votes={otherVotes} me={actorId} isHost={isHost} />}
               {!team && people}
-              {isHost && <AddSectionBar eventId={id} modules={modules} hasGuests={hasGuests} />}
-              {hasMod("carpool") && <CarpoolSection eventId={id} canRemove={isHost} />}
-              {hasMod("tasks") && <TaskSection eventId={id} canRemove={isHost} />}
-              {hasMod("expenses") && <LedgerSection eventId={id} canRemove={isHost} />}
+              {editing && <AddSectionBar eventId={id} modules={modules} hasGuests={hasGuests} />}
+              {hasMod("carpool") && <CarpoolSection eventId={id} canRemove={editing} />}
+              {hasMod("tasks") && <TaskSection eventId={id} canRemove={editing} />}
+              {hasMod("expenses") && <LedgerSection eventId={id} canRemove={editing} />}
               {chat}
             </div>
           </>
-        )}
-        {isHost && myCard?.id && (
-          <div className="mt-10">
-            <RemoveFromCalendar cardId={myCard.id as string} eventId={id} hasGuests={hasGuests} />
-          </div>
         )}
       </div>
     </main>

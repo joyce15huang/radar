@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Bold, Heading2, ImagePlus, Italic, Link2, List, Loader2, Quote } from "lucide-react";
 import { uploadChatPhoto } from "@/lib/chatImage";
 import { publicImageUrl } from "@/lib/storage";
-import { httpUrl, type Block, type PostDoc, type Run } from "@/lib/trip";
+import { dayRange, httpUrl, type Block, type PostDoc, type Run } from "@/lib/trip";
+import { ScheduleStrip, type StripData } from "./ScheduleStrip";
 import { savePost } from "@/app/trip-actions";
 import { PROSE } from "./prose";
 
@@ -85,6 +87,8 @@ function toBlocks(root: Node): Block[] {
   };
   root.childNodes.forEach((n) => {
     const el = n as HTMLElement;
+    // The schedule boxes under "Day N" headings are display only: never saved.
+    if (n.nodeType === Node.ELEMENT_NODE && el.dataset.strip !== undefined) return;
     if (n.nodeType !== Node.ELEMENT_NODE || !BLOCK_TAGS.has(el.tagName)) {
       inline.push(n);
       return;
@@ -128,7 +132,64 @@ function useKeyboardInset() {
   return inset;
 }
 
-export function PostEditor({ eventId, tripTitle, initial }: { eventId: string; tripTitle: string; initial: PostDoc }) {
+interface Anchor {
+  el: HTMLElement;
+  from: number;
+  to: number;
+}
+
+/**
+ * Put a read-only schedule box right after every "Day N" heading, and take away
+ * boxes whose heading is gone or changed. Only touches the DOM when something changed,
+ * so the caret isn't disturbed while typing.
+ */
+function syncStrips(root: HTMLElement, days: number): Anchor[] | null {
+  let changed = false;
+  const anchors: Anchor[] = [];
+  const kids = [...root.children] as HTMLElement[];
+  for (const el of kids) {
+    if (el.dataset.strip === undefined) continue;
+    const prev = el.previousElementSibling as HTMLElement | null;
+    const range = prev && /^H[1-4]$/.test(prev.tagName) ? dayRange(prev.textContent ?? "", days) : null;
+    if (!range) {
+      el.remove();
+      changed = true;
+    }
+  }
+  for (const h of [...root.children] as HTMLElement[]) {
+    if (!/^H[1-4]$/.test(h.tagName)) continue;
+    const range = dayRange(h.textContent ?? "", days);
+    if (!range) continue;
+    let box = h.nextElementSibling as HTMLElement | null;
+    if (!box || box.dataset.strip === undefined) {
+      box = document.createElement("div");
+      box.dataset.strip = "";
+      box.contentEditable = "false";
+      box.setAttribute("aria-hidden", "false");
+      h.after(box);
+      changed = true;
+    }
+    if (box.dataset.range !== `${range[0]}-${range[1]}`) {
+      box.dataset.range = `${range[0]}-${range[1]}`;
+      changed = true;
+    }
+    anchors.push({ el: box, from: range[0], to: range[1] });
+  }
+  return changed ? anchors : null;
+}
+
+export function PostEditor({
+  eventId,
+  tripTitle,
+  initial,
+  strip,
+}: {
+  eventId: string;
+  tripTitle: string;
+  initial: PostDoc;
+  /** The trip's schedule: "Day N" headings show it right in the editor. */
+  strip?: StripData;
+}) {
   const router = useRouter();
   const ref = useRef<HTMLDivElement>(null);
   const [title, setTitle] = useState(initial.title);
@@ -140,9 +201,21 @@ export function PostEditor({ eventId, tripTitle, initial }: { eventId: string; t
   const inset = useKeyboardInset();
   const titleRef = useRef(title);
   titleRef.current = title;
+  const [anchors, setAnchors] = useState<Anchor[]>([]);
+  const stripTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshStrips = useCallback(() => {
+    if (!strip || !ref.current) return;
+    const next = syncStrips(ref.current, strip.sched.length);
+    if (next) setAnchors(next);
+  }, [strip]);
+  const refreshSoon = useCallback(() => {
+    if (stripTimer.current) clearTimeout(stripTimer.current);
+    stripTimer.current = setTimeout(refreshStrips, 350);
+  }, [refreshStrips]);
 
   useEffect(() => {
     if (ref.current) ref.current.innerHTML = toHtml(initial.blocks);
+    refreshStrips();
     try {
       document.execCommand("defaultParagraphSeparator", false, "p");
     } catch {}
@@ -183,6 +256,7 @@ export function PostEditor({ eventId, tripTitle, initial }: { eventId: string; t
     ref.current?.focus();
     document.execCommand(name, false, value);
     touch();
+    refreshSoon();
   };
   const block = (tag: "h2" | "blockquote") => {
     const cur = String(document.queryCommandValue("formatBlock") || "").toLowerCase();
@@ -215,6 +289,7 @@ export function PostEditor({ eventId, tripTitle, initial }: { eventId: string; t
       sel?.removeAllRanges();
       sel?.addRange(r);
       touch();
+      refreshSoon();
     } catch (e) {
       window.alert(e instanceof Error ? e.message : "Couldn't add that photo.");
     } finally {
@@ -266,7 +341,10 @@ export function PostEditor({ eventId, tripTitle, initial }: { eventId: string; t
           role="textbox"
           aria-multiline
           aria-label="Itinerary"
-          onInput={touch}
+          onInput={() => {
+            touch();
+            refreshSoon();
+          }}
           onPaste={(e) => {
             // Paste as plain text: keeps the post clean and safe.
             e.preventDefault();
@@ -276,6 +354,7 @@ export function PostEditor({ eventId, tripTitle, initial }: { eventId: string; t
         />
       </div>
 
+      {strip && anchors.map((a) => createPortal(<ScheduleStrip data={strip} from={a.from} to={a.to} />, a.el, a.el.dataset.range + String(anchors.indexOf(a))))}
       <div
         className="fixed inset-x-0 z-40 border-t border-neutral-200 bg-[#FFFCF8]/95 backdrop-blur"
         style={{ bottom: inset }}

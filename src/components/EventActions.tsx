@@ -3,14 +3,14 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Clock, Loader2 } from "lucide-react";
-import { updateCardStatus } from "@/app/feed-actions";
+import { setMaybe, updateCardStatus } from "@/app/feed-actions";
 
 export interface EventActionData {
   /** The viewer's own invite card id; undefined if none (e.g. the host). */
   cardId?: string;
   isHost: boolean;
   /** The viewer's RSVP state. */
-  status: "accepted" | "pending" | "waitlisted" | "none";
+  status: "accepted" | "maybe" | "pending" | "waitlisted" | "none";
   /** Guest limit (null = none) and how it stands. */
   capacity?: number | null;
   going?: number;
@@ -21,8 +21,8 @@ export interface EventActionData {
 }
 
 /**
- * Guest RSVP. Normally a Going / Can't go switch; on a full plan "Going"
- * becomes "Join the waitlist", and once you're in line it shows your place.
+ * "Are you in?" — In / Maybe / Out. On a full plan "In" becomes "Join the
+ * waitlist", and once you're in line it shows your place.
  */
 export function EventActions({ data }: { data: EventActionData }) {
   const router = useRouter();
@@ -56,11 +56,25 @@ export function EventActions({ data }: { data: EventActionData }) {
     }
     router.refresh();
   }
+  async function maybe() {
+    if (!data.cardId || busy) return;
+    setBusy(true);
+    setNote(null);
+    const was = status;
+    setStatus("maybe");
+    const res = await setMaybe(data.cardId);
+    setBusy(false);
+    if (!res.ok) {
+      setStatus(was);
+      setNote(res.error ?? "Couldn't save that.");
+    }
+    router.refresh();
+  }
 
   const seg = "min-h-[44px] rounded-xl text-[15px] font-semibold transition disabled:opacity-60";
   const header = (
     <div className="flex items-center justify-between">
-      <h2 className="text-[13px] font-semibold text-neutral-600">Your RSVP</h2>
+      <h2 className="text-[13px] font-semibold text-neutral-600">Are you in?</h2>
       {left !== null && left > 0 && status !== "waitlisted" && (
         <span className="inline-flex h-[26px] items-center rounded-lg bg-amber-100 px-2.5 text-[12px] font-bold text-amber-800">
           {left} {left === 1 ? "spot" : "spots"} left
@@ -118,43 +132,53 @@ export function EventActions({ data }: { data: EventActionData }) {
             This plan is full.
           </p>
         )}
-        {status === "pending" && (
+        {(status === "pending" || status === "maybe") && (
           <button
             type="button"
             onClick={() => rsvp("dismissed")}
             disabled={busy}
             className="mx-auto block text-[13px] font-semibold text-neutral-500 hover:text-neutral-800"
           >
-            Can&rsquo;t go
+            I&rsquo;m out
           </button>
         )}
       </section>
     );
   }
 
-  const isGoing = status === "accepted";
-  const cant = status === "none";
+  const isIn = status === "accepted";
+  const isMaybe = status === "maybe";
+  const isOut = status === "none";
   return (
     <section className="space-y-2.5">
       {header}
-      <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-neutral-200/60 p-1">
+      <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-neutral-200/60 p-1">
         <button
           type="button"
-          aria-pressed={isGoing}
+          aria-pressed={isIn}
           onClick={() => rsvp("accepted")}
           disabled={busy}
-          className={`${seg} ${isGoing ? "bg-fuchsia-700 text-white shadow-sm" : "text-neutral-700 hover:bg-white/60"}`}
+          className={`${seg} ${isIn ? "bg-fuchsia-700 text-white shadow-sm" : "text-neutral-700 hover:bg-white/60"}`}
         >
-          Going
+          In
         </button>
         <button
           type="button"
-          aria-pressed={cant}
+          aria-pressed={isMaybe}
+          onClick={maybe}
+          disabled={busy}
+          className={`${seg} ${isMaybe ? "bg-amber-100 text-amber-900 shadow-sm" : "text-neutral-700 hover:bg-white/60"}`}
+        >
+          Maybe
+        </button>
+        <button
+          type="button"
+          aria-pressed={isOut}
           onClick={() => rsvp("dismissed")}
           disabled={busy}
-          className={`${seg} ${cant ? "bg-white text-neutral-900 shadow-sm" : "text-neutral-700 hover:bg-white/60"}`}
+          className={`${seg} ${isOut ? "bg-white text-neutral-900 shadow-sm" : "text-neutral-700 hover:bg-white/60"}`}
         >
-          Can&rsquo;t go
+          Out
         </button>
       </div>
       {note && <p className="text-center text-[13px] font-medium text-neutral-600">{note}</p>}

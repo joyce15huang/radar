@@ -3,14 +3,14 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { BedDouble, ChevronRight, Loader2, MessageCircle, PenLine, Ticket } from "lucide-react";
+import { ChevronRight, Loader2, MessageCircle, PenLine } from "lucide-react";
 import { clientTimeZone } from "@/lib/localDateTime";
 import { addDays, tripLabel } from "@/lib/itinerary";
 import { buildSchedule, type Leg, type PlanItem, type Stay } from "@/lib/trip";
 import { setTripDates } from "@/app/trip-actions";
-import { CARD, dayOf, Faces, MODE_ICON } from "./bits";
+import { CARD, dayOf, Faces } from "./bits";
 import { StaysGrid, StaysList, StayView } from "./StaysGrid";
-import { labelAt, ScheduleEdit } from "./ScheduleEdit";
+import { labelAt, ScheduleEdit, type OpenBooking } from "./ScheduleEdit";
 import { RidesSection } from "./RidesSection";
 import { PlansSection } from "./PlansSection";
 
@@ -46,6 +46,7 @@ export function TripView({
   tasks,
   openTasks = 0,
   costs,
+  menu,
 }: {
   eventId: string;
   title: string;
@@ -67,12 +68,27 @@ export function TripView({
   /** Tasks not done yet: the number on the Tasks tab. */
   openTasks?: number;
   costs: React.ReactNode;
+  /** The host's ⋯ menu (cancel plan), beside Edit. */
+  menu?: React.ReactNode;
 }) {
   // A fresh trip opens in edit mode, where the filling-in happens.
   const empty = stays.length + legs.length + plans.length === 0 && !post.has;
   const [editing, setEditing] = useState(empty);
   const [tab, setTab] = useState<Tab>(empty ? "bookings" : post.has ? "itinerary" : "schedule");
   const [editStay, setEditStay] = useState<string | null>(null);
+  // A ride or plan opened from the schedule: its editor starts open under Bookings.
+  const [editItem, setEditItem] = useState<string | null>(null);
+  const openBooking: OpenBooking = (kind, id) => {
+    setEditing(true);
+    setTab("bookings");
+    if (kind === "stay") {
+      setEditStay(id);
+      setEditItem(null);
+    } else {
+      setEditItem(id);
+      setEditStay(null);
+    }
+  };
   // "Schedule ›" links (from the itinerary) land here with ?tab=schedule.
   const askedTab = useSearchParams().get("tab");
   useEffect(() => {
@@ -127,6 +143,7 @@ export function TripView({
           onClick={() => {
             setEditing(!editing);
             setEditStay(null);
+            setEditItem(null);
           }}
           className={`shrink-0 rounded-full px-4 py-1.5 text-[14px] font-bold ${
             editing ? "bg-neutral-900 text-white" : "border border-neutral-200 text-neutral-900"
@@ -134,6 +151,7 @@ export function TripView({
         >
           {editing ? "Done" : "Edit"}
         </button>
+        {menu}
         </div>
       </div>
       {!editing && post.intro && <p className="mt-3 text-[16px] leading-relaxed text-neutral-900">{post.intro}</p>}
@@ -172,6 +190,7 @@ export function TripView({
               onClick={() => {
                 setTab(k);
                 setEditStay(null);
+                setEditItem(null);
               }}
               className={`-mb-px shrink-0 border-b-2 py-2 text-[15px] ${
                 shown === k ? "border-neutral-900 font-bold text-neutral-900" : "border-transparent font-semibold text-neutral-500"
@@ -193,7 +212,7 @@ export function TripView({
         <div className="pt-4">
           {shown === "schedule" &&
             (editing ? (
-              <ScheduleEdit eventId={eventId} start={start} days={days} stays={stays} legs={legs} plans={plans} />
+              <ScheduleEdit eventId={eventId} start={start} days={days} stays={stays} legs={legs} plans={plans} onOpenBooking={openBooking} />
             ) : (
               <Schedule
                 start={start}
@@ -222,8 +241,8 @@ export function TripView({
               <div className="space-y-6">
                 {isHost && <DatesRow eventId={eventId} start={start} days={days} />}
                 <StaysGrid key={editStay ?? "grid"} eventId={eventId} start={start} days={days} stays={stays} editId={editStay} />
-                <RidesSection eventId={eventId} start={start} days={days} legs={legs} me={me} isHost={isHost} />
-                <PlansSection eventId={eventId} start={start} days={days} plans={plans} />
+                <RidesSection key={`r${editItem}`} eventId={eventId} start={start} days={days} legs={legs} me={me} isHost={isHost} editId={editItem} />
+                <PlansSection key={`p${editItem}`} eventId={eventId} start={start} days={days} plans={plans} editId={editItem} />
               </div>
             ) : (
               <div className="space-y-6">
@@ -272,40 +291,44 @@ function Schedule({
     <div className="space-y-4">
       {sched.map((d, i) => (
         <div key={i}>
-          <h4 className="mb-1.5 px-0.5 text-[15px] font-bold text-neutral-900">
-            Day {i + 1} <span className="font-semibold text-neutral-500">· {dayOf(start, i)}</span>
+          <h4 className="mb-2 flex items-baseline gap-2 px-1 text-[15px] font-bold text-neutral-900">
+            Day {i + 1} <span className="text-[14px] font-normal text-neutral-500">{dayOf(start, i)}</span>
           </h4>
-          <div className={`${CARD} px-3.5 pb-2.5 pt-1.5`}>
+          {/* One card per stop, like the Calendar: time on the left, darker bar = booked, light = written on the schedule. */}
+          <div className="space-y-2">
             {d.items.length === 0 && !d.stay ? (
-              <p className="py-2 text-[14px] text-neutral-400">Free day</p>
+              <p className="pl-[68px] text-[14px] text-neutral-400">Free day</p>
             ) : (
-              d.items.map((it, idx) => {
-                const Icon = it.kind === "leg" && it.mode ? MODE_ICON[it.mode] : Ticket;
-                return (
-                  <div key={it.key} className="flex items-start gap-2.5 py-2">
-                    <span className="w-[68px] shrink-0 pt-0.5 text-[13px] font-bold text-fuchsia-800">{labelAt(d.items, idx)}</span>
-                    <Icon className="mt-0.5 h-[18px] w-[18px] shrink-0 text-fuchsia-800" strokeWidth={1.9} />
+              d.items.map((it, idx) => (
+                <div key={it.key} className="flex items-start gap-2.5">
+                  <span className="w-[58px] shrink-0 whitespace-nowrap pt-3.5 text-right text-[13px] font-bold text-fuchsia-800">
+                    {labelAt(d.items, idx)}
+                  </span>
+                  <div className="flex min-w-0 flex-1 items-start gap-3 rounded-2xl bg-white px-3.5 py-3 shadow-[0_6px_18px_rgba(80,50,35,0.06)]">
+                    <span className={`w-1 shrink-0 self-stretch rounded ${it.free ? "bg-[#E2A99A]" : "bg-[#B5524A]"}`} />
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[15px] text-neutral-900">{it.title}</span>
-                      {it.sub && <span className="block text-[13px] text-neutral-500">{it.sub}</span>}
-                      {it.conf && <span className="mt-0.5 inline-block rounded-md bg-[#F6EFE8] px-1.5 py-0.5 text-[12px] font-bold tracking-wide text-neutral-700">Conf {it.conf}</span>}
+                      <span className="block break-words text-[16px] text-neutral-900">{it.title}</span>
+                      {it.sub && <span className="mt-0.5 block break-words text-[13px] text-neutral-500">{it.sub}</span>}
+                      {it.conf && (
+                        <span className="mt-1 inline-block rounded-md bg-[#F6EFE8] px-1.5 py-0.5 text-[12px] font-bold tracking-wide text-neutral-700">
+                          Conf {it.conf}
+                        </span>
+                      )}
                     </span>
                     {it.riders && <Faces people={it.riders} size={20} />}
                   </div>
-                );
-              })
+                </div>
+              ))
             )}
-            {/* Where people sleep: always the last row of the day. */}
+            {/* Where people sleep: one quiet line closing the day. */}
             {d.stay && (
               <button
                 type="button"
                 onClick={() => setViewing(d.stay)}
                 aria-label={`Stay: ${d.stay.name}`}
-                className="flex w-full items-start gap-2.5 py-2 text-left"
+                className="block w-full break-words py-0.5 pl-[86px] text-left text-[13px] text-neutral-500"
               >
-                <span className="w-[68px] shrink-0 pt-0.5 text-[13px] font-bold text-fuchsia-800">Stay</span>
-                <BedDouble className="mt-0.5 h-[18px] w-[18px] shrink-0 text-fuchsia-800" strokeWidth={1.9} />
-                <span className="min-w-0 flex-1 truncate text-[15px] text-neutral-900">{d.stay.name}</span>
+                Stay · <span className="font-semibold text-neutral-900">{d.stay.name}</span>
               </button>
             )}
           </div>

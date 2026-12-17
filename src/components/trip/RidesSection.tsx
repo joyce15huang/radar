@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Copy, Loader2, Plane, X } from "lucide-react";
 import { legTitle, MODE_LABEL, MODES, shortTime, type Leg, type Mode } from "@/lib/trip";
@@ -16,6 +16,7 @@ export function RidesSection({
   me,
   isHost,
   readOnly = false,
+  editId = null,
 }: {
   eventId: string;
   start: string;
@@ -25,11 +26,19 @@ export function RidesSection({
   isHost: boolean;
   /** View mode: no adding, editing or removing (joining with +1 and your conf # still work). */
   readOnly?: boolean;
+  /** Opened from the schedule: this ride's editor starts open and scrolls into view. */
+  editId?: string | null;
 }) {
   const router = useRouter();
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [editing, setEditing] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(() => {
+    const it = legs.find((x) => x.id === editId);
+    return it && (it.by === me || isHost) ? it.id : null;
+  });
+  useEffect(() => {
+    if (editId) document.getElementById(`booking-${editId}`)?.scrollIntoView({ block: "center" });
+  }, [editId]);
 
   if (readOnly && legs.length === 0) return null;
 
@@ -50,7 +59,7 @@ export function RidesSection({
           const canRemove = !readOnly && (l.by === me || isHost);
           if (editing === l.id)
             return (
-              <div key={l.id} className="border-b border-neutral-100">
+              <div key={l.id} id={`booking-${l.id}`} className="border-b border-neutral-100">
                 <LegForm
                   eventId={eventId}
                   start={start}
@@ -64,7 +73,7 @@ export function RidesSection({
               </div>
             );
           return (
-            <div key={l.id} className="border-b border-neutral-100">
+            <div key={l.id} id={`booking-${l.id}`} className="border-b border-neutral-100">
             <div className="flex items-center gap-3 px-3.5 py-2.5">
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[#F6EFE8]">
                 <Icon className="h-[18px] w-[18px] text-neutral-600" strokeWidth={1.9} />

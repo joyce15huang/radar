@@ -1,7 +1,7 @@
 // Shared attendee/roster shapes for the Calendar guest-faces UI.
 // Populated server-side (see app/roster-actions.ts) and rendered by GuestFaces.
 
-export type AttendeeStatus = "going" | "invited" | "declined" | "waitlist";
+export type AttendeeStatus = "going" | "maybe" | "invited" | "declined" | "waitlist";
 
 export interface Attendee {
   /** The attendee's user id. */
@@ -24,8 +24,10 @@ export interface Attendee {
 export interface EventRoster {
   /** Confirmed attendees (RSVP'd "Going"), host first. */
   going: Attendee[];
-  /** Invited but not yet responded (pending). */
+  /** Not In yet: answered Maybe (status "maybe", listed first) or hasn't answered (pending). */
   invited: Attendee[];
+  /** How many of `invited` said Maybe. */
+  maybeCount?: number;
   goingCount: number;
   invitedCount: number;
   /** Said "Can't go". */

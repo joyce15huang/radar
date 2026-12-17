@@ -55,22 +55,56 @@ self.addEventListener("push", (event) => {
   try {
     data = event.data ? event.data.json() : {};
   } catch (e) {
-    data = { title: "Blip Club", body: event.data ? event.data.text() : "" };
+    data = { title: "Paika", body: event.data ? event.data.text() : "" };
   }
   event.waitUntil(
-    self.registration.showNotification(data.title || "Blip Club", {
+    self.registration.showNotification(data.title || "Paika", {
       body: data.body || "",
       icon: "/icon-192.png",
       badge: "/icon-192.png",
       tag: data.tag,
-      data: { url: typeof data.url === "string" && data.url.startsWith("/") ? data.url : "/" },
+      // An invite: answer right from the notification.
+      actions: data.answerEventId
+        ? [
+            { action: "in", title: "I'm in" },
+            { action: "maybe", title: "Maybe" },
+          ]
+        : [],
+      data: {
+        url: typeof data.url === "string" && data.url.startsWith("/") ? data.url : "/",
+        answerEventId: typeof data.answerEventId === "string" ? data.answerEventId : null,
+      },
     }),
   );
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const url = (event.notification.data && event.notification.data.url) || "/";
+  const d = event.notification.data || {};
+  const url = d.url || "/";
+  // I'm in / Maybe tapped: answer without opening the app, then confirm quietly.
+  if ((event.action === "in" || event.action === "maybe") && d.answerEventId) {
+    event.waitUntil(
+      fetch("/api/answer", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ eventId: d.answerEventId, answer: event.action }),
+      })
+        .then((r) => r.json())
+        .then((res) =>
+          self.registration.showNotification(res && res.ok ? (event.action === "in" ? "You're in" : "Marked maybe") : "Couldn't answer", {
+            body: res && res.ok ? event.notification.body : "Open the plan to answer.",
+            icon: "/icon-192.png",
+            badge: "/icon-192.png",
+            tag: event.notification.tag,
+            data: { url },
+          }),
+        )
+        .catch(() => self.clients.openWindow(url)),
+    );
+    return;
+  }
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((wins) => {
       for (const w of wins) {

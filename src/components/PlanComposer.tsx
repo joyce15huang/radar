@@ -5,12 +5,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { X, Search, Check, MapPin, AlignLeft, ArrowRight, Loader2, Car, Receipt, ListChecks, DollarSign, Plus, type LucideIcon } from "lucide-react";
 import { listFriendOptions } from "@/app/friends-actions";
-import { createDirectEvent, createPoll, searchProfiles } from "@/app/poll-actions";
+import { createDirectEvent, searchProfiles } from "@/app/poll-actions";
+import { createVote } from "@/app/vote-actions";
 import { setEventModules } from "@/app/module-actions";
 import type { FriendOption } from "@/lib/friends";
-import { DateTimeField, type DTValue } from "./DateTimeField";
 import { WhenPicker, type WhenValue } from "./WhenPicker";
-import { clientTimeZone, isoFromLocal, formatWhen, formatWhenRange, localFromIso } from "@/lib/localDateTime";
+import { clientTimeZone, isoFromLocal, formatWhenRange, localFromIso } from "@/lib/localDateTime";
 import { TripComposer } from "./trip/TripComposer";
 
 const AVATAR_TONES = [
@@ -39,12 +39,12 @@ function dayOffset(n: number, tz: string): string {
  * a private plan for your calendar), pick a day + time or let them vote, then
  * add a place, note or a cost to split if you want.
  */
-export function PlanComposer() {
+export function PlanComposer({ initialKind }: { initialKind?: "day" | "itinerary" } = {}) {
   const router = useRouter();
   const tz = clientTimeZone();
   const days = useMemo(() => Array.from({ length: 3 }, (_, i) => dayOffset(i, tz)), [tz]);
 
-  const [kind, setKind] = useState<"day" | "itinerary">("day");
+  const [kind, setKind] = useState<"day" | "itinerary">(initialKind ?? "day");
   const [title, setTitle] = useState("");
   const [friends, setFriends] = useState<FriendOption[]>([]);
   const [picked, setPicked] = useState<string[]>([]);
@@ -54,10 +54,8 @@ export function PlanComposer() {
   const [when, setWhen] = useState<WhenValue>({ date: days[0], start: "18:00", end: "20:00", allDay: false });
   const date = when.date;
   const time = when.allDay ? null : when.start;
-  const [options, setOptions] = useState<DTValue[]>([
-    { date: days[1], time: "19:00" },
-    { date: days[2], time: "19:00" },
-  ]);
+  // "Let them vote": times typed in ("Fri after 7", "Sat brunch"), voted on from the plan's page.
+  const [options, setOptions] = useState<string[]>(["", ""]);
 
   const [location, setLocation] = useState("");
   const [note, setNote] = useState("");
@@ -140,7 +138,7 @@ export function PlanComposer() {
       ? `${whenText} — just you for now`
       : "Pick a day"
     : voting
-      ? `They vote on ${options.length} times${feeCents ? ` · $${perPerson} each` : ""}`
+      ? `They vote on ${options.filter((o) => o.trim()).length} times${feeCents ? ` · $${perPerson} each` : ""}`
       : `${whenText}${feeCents ? ` · $${perPerson} each` : ""} — lands on their calendar to accept`;
 
   async function submit() {
@@ -154,27 +152,31 @@ export function PlanComposer() {
     }
 
     if (voting) {
-      const built = options
-        .map((o) => {
-          const iso = o.date ? isoFromLocal(o.date, o.time, tz) : null;
-          return iso ? { label: formatWhen(iso, tz, o.time !== null), startsAt: iso } : null;
-        })
-        .filter((o): o is { label: string; startsAt: string } => o !== null);
-      if (built.length < 2) return setError("Add at least two times to vote on.");
+      const times = options.map((o) => o.trim()).filter(Boolean);
+      if (times.length < 2) return setError("Add at least two times to vote on.");
       setSending(true);
-      const res = await createPoll({
+      // The plan goes out now with no time yet ("No date yet" on the calendar); its page leads with the vote.
+      const res = await createDirectEvent({
         title: title.trim(),
-        note: note.trim() || undefined,
         location: location.trim() || undefined,
+        note: note.trim() || undefined,
         feeCents,
         venmoId: venmo.trim() || undefined,
         zelleId: zelle.trim() || undefined,
-        options: built,
+        eventTime: "Voting on a time",
+        startsAt: null,
+        hasTime: false,
+        endsAt: null,
         recipientIds: picked,
       });
+      if (!res.ok || !res.eventId) {
+        setSending(false);
+        return setError(res.error ?? "Couldn't send that.");
+      }
+      await createVote({ eventId: res.eventId, question: "When works?", options: times, kind: "when" });
+      if (extras.length > 0) await setEventModules(res.eventId, extras);
       setSending(false);
-      if (!res.ok || !res.pollId) return setError(res.error ?? "Couldn't send that.");
-      return router.push(`/poll/${res.pollId}`);
+      return router.push(`/event/${res.eventId}`);
     }
 
     if (!startsAt) return setError("Pick a day.");
@@ -214,10 +216,14 @@ export function PlanComposer() {
         <Link href="/calendar" aria-label="Close" className="flex h-11 w-11 items-center justify-center rounded-full hover:bg-neutral-200/60">
           <X className="h-5 w-5 text-neutral-900" />
         </Link>
-        <span className="text-center text-sm font-semibold text-neutral-500">New plan</span>
+        <span className="text-center text-sm font-semibold text-neutral-500">
+          {initialKind ? (kind === "itinerary" ? "New itinerary" : "New event") : "New plan"}
+        </span>
         <span />
       </div>
 
+      {/* Picked on the Calendar's + already: no switch. */}
+      {!initialKind && (
       <div role="tablist" aria-label="Kind of plan" className="mb-5 grid grid-cols-2 rounded-full bg-neutral-200/70 p-1">
         {(
           [
@@ -239,6 +245,7 @@ export function PlanComposer() {
           </button>
         ))}
       </div>
+      )}
 
       {kind === "itinerary" ? (
         <TripComposer />
@@ -348,10 +355,15 @@ export function PlanComposer() {
             <div className="space-y-3">
               <div className="divide-y divide-neutral-100 rounded-2xl bg-white shadow-[0_8px_24px_rgba(80,50,35,0.06)]">
                 {options.map((o, i) => (
-                  <div key={i} className="flex items-center gap-2 px-3 py-2.5">
-                    <div className="min-w-0 flex-1">
-                      <DateTimeField value={o} onChange={(v) => setOptions((p) => p.map((x, j) => (j === i ? v : x)))} />
-                    </div>
+                  <div key={i} className="flex items-center gap-2 px-3 py-1.5">
+                    <input
+                      value={o}
+                      maxLength={200}
+                      aria-label={`Time option ${i + 1}`}
+                      onChange={(e) => setOptions((p) => p.map((x, j) => (j === i ? e.target.value : x)))}
+                      onKeyDown={(e) => e.key === "Enter" && i === options.length - 1 && o.trim() && setOptions((p) => [...p, ""])}
+                      className="h-10 min-w-0 flex-1 bg-transparent px-1 text-[15px] text-neutral-900 outline-none"
+                    />
                     <button
                       type="button"
                       onClick={() => setOptions((p) => p.filter((_, j) => j !== i))}
@@ -364,14 +376,13 @@ export function PlanComposer() {
                 ))}
                 <button
                   type="button"
-                  onClick={() => setOptions((p) => [...p, { date: dayOffset(p.length + 1, tz), time: "19:00" }])}
+                  onClick={() => setOptions((p) => [...p, ""])}
                   className="flex h-12 w-full items-center gap-2 px-4 text-[14px] font-semibold text-fuchsia-800"
                 >
                   <Plus className="h-4 w-4" /> Add a time
                 </button>
               </div>
-              <div className="flex items-center justify-between gap-3">
-                <p className="text-[13px] text-neutral-500">Only you see who&rsquo;s free — you pick the winner.</p>
+              <div className="flex items-center justify-end gap-3">
                 <button type="button" onClick={() => setMode("set")} className="shrink-0 text-[13px] font-bold text-fuchsia-800">
                   Pick one time
                 </button>

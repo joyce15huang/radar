@@ -194,7 +194,13 @@ export async function createDirectEvent(input: {
   ]);
   if (error) return { ok: false, error: error.message };
   if (recipientIds.length) {
-    notify(recipientIds, { title: `${hostName} invited you`, body: `${title} · ${eventTime}`, url: `/event/${event.id}`, tag: `invite-${event.id}` });
+    notify(recipientIds, {
+      title: `${hostName} asked: are you in?`,
+      body: eventTime === "Voting on a time" ? `${title} · vote on a time` : `${title} · ${eventTime}`,
+      url: `/event/${event.id}`,
+      tag: `invite-${event.id}`,
+      answerEventId: event.id as string,
+    });
   }
   revalidatePath("/calendar");
   return { ok: true, eventId: event.id as string };

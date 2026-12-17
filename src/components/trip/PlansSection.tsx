@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Paperclip, Ticket, X } from "lucide-react";
 import { shortTime, type PlanItem } from "@/lib/trip";
@@ -17,6 +17,7 @@ export function PlansSection({
   days,
   plans,
   readOnly = false,
+  editId = null,
 }: {
   eventId: string;
   start: string;
@@ -24,11 +25,16 @@ export function PlansSection({
   plans: PlanItem[];
   /** View mode: the full notes, links and screenshots; no editing. */
   readOnly?: boolean;
+  /** Opened from the schedule: this plan's editor starts open and scrolls into view. */
+  editId?: string | null;
 }) {
   const router = useRouter();
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [editing, setEditing] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(editId);
+  useEffect(() => {
+    if (editId) document.getElementById(`booking-${editId}`)?.scrollIntoView({ block: "center" });
+  }, [editId]);
   // Things written straight on the schedule aren't bookings.
   plans = plans.filter((p) => !p.free);
 
@@ -52,7 +58,7 @@ export function PlansSection({
       <div className={CARD}>
         {plans.map((p) =>
           editing === p.id ? (
-            <div key={p.id} className="border-b border-neutral-100">
+            <div key={p.id} id={`booking-${p.id}`} className="border-b border-neutral-100">
               <PlanForm
                 eventId={eventId}
                 start={start}
@@ -65,7 +71,7 @@ export function PlansSection({
               />
             </div>
           ) : (
-          <div key={p.id} className="flex items-center gap-3 border-b border-neutral-100 px-3.5 py-2.5">
+          <div key={p.id} id={`booking-${p.id}`} className="flex items-center gap-3 border-b border-neutral-100 px-3.5 py-2.5">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[#F6EFE8]">
               <Ticket className="h-[18px] w-[18px] text-neutral-600" strokeWidth={1.9} />
             </span>

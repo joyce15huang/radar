@@ -93,15 +93,29 @@ const smallBtn = "inline-flex h-9 items-center gap-1.5 rounded-[10px] px-3.5 tex
  * The plan page's header — title, when, where, fee, note. For the host every
  * piece edits right where it sits (tap it); nothing opens a separate form.
  */
-export function EventHeader({ data }: { data: EventHeaderData }) {
+export function EventHeader({
+  data,
+  editing: editMode = false,
+  openWhen = false,
+}: {
+  data: EventHeaderData;
+  editing?: boolean;
+  /** Arriving from a decided time vote: the When editor starts open. */
+  openWhen?: boolean;
+}) {
   const router = useRouter();
   const tz = clientTimeZone();
   const [v, setV] = useState<Values>(() => valuesOf(data));
-  const [editing, setEditing] = useState<Field | null>(null);
+  const [editing, setEditing] = useState<Field | null>(openWhen && data.isHost && editMode ? "when" : null);
+  // Also when the page stays mounted (Lock in on the time vote → ?edit=1&when=1).
+  useEffect(() => {
+    if (openWhen && data.isHost && editMode) setEditing("when");
+  }, [openWhen, data.isHost, editMode]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const feeRef = useRef<HTMLDivElement>(null);
-  const host = data.isHost;
+  // Fields edit in place only in the page's Edit mode; otherwise host and guests see the same view.
+  const host = data.isHost && editMode;
 
   // Pick up fresh server data after a refresh.
   const dataKey = JSON.stringify(valuesOf(data));
@@ -185,7 +199,7 @@ export function EventHeader({ data }: { data: EventHeaderData }) {
         )}
         <p className="flex items-center gap-2 text-sm text-neutral-600">
           <Crown className="h-4 w-4 text-fuchsia-600" />
-          {host ? (
+          {data.isHost ? (
             "You're hosting"
           ) : (
             <span>
@@ -307,7 +321,7 @@ export function EventHeader({ data }: { data: EventHeaderData }) {
                 zelleId={v.zelleId || null}
                 paymentLink={v.paymentLink || null}
                 feePaid={data.feePaid}
-                isHost={false}
+                isHost={data.isHost}
                 hostName={data.hostName}
                 note={v.title}
               />
@@ -347,7 +361,7 @@ export function EventHeader({ data }: { data: EventHeaderData }) {
             ) : (
               <div className={rowCls}>
                 {iconBox(<Ticket className="h-5 w-5 text-violet-700" />, "bg-violet-50")}
-                <CapSummary host={false} data={data} />
+                <CapSummary host={data.isHost} data={data} />
               </div>
             ))
           )}
@@ -386,7 +400,7 @@ export function EventHeader({ data }: { data: EventHeaderData }) {
               <div className="flex items-start gap-3.5 px-4 py-3.5">
                 {iconBox(<AlignLeft className="h-5 w-5 text-neutral-600" />, "bg-neutral-100")}
                 <div className="min-w-0 flex-1 self-center">
-                  <p className="text-[12px] font-semibold text-neutral-500">From {data.hostName}</p>
+                  {!data.isHost && <p className="text-[12px] font-semibold text-neutral-500">From {data.hostName}</p>}
                   <LinkText text={noteText} className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-neutral-800" />
                   {firstLink(noteText) && <LinkPreview url={firstLink(noteText)!} />}
                 </div>

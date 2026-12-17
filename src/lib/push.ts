@@ -11,6 +11,8 @@ export interface PushPayload {
   url: string;
   /** Same tag replaces the earlier notification instead of stacking. */
   tag?: string;
+  /** An invite: the notification gets I'm in / Maybe buttons that answer for this plan. */
+  answerEventId?: string;
 }
 
 let configured: boolean | null = null;
@@ -38,6 +40,7 @@ async function send(userIds: string[], payload: PushPayload): Promise<void> {
     body: payload.body.slice(0, 180),
     url: payload.url.startsWith("/") ? payload.url : "/",
     tag: payload.tag,
+    ...(payload.answerEventId ? { answerEventId: payload.answerEventId } : {}),
   });
   const gone: string[] = [];
   await Promise.allSettled(

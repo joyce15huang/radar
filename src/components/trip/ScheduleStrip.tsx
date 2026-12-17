@@ -1,10 +1,7 @@
 // A day's (or a few days') schedule under an itinerary heading. Server-safe: no client hooks.
 import Link from "next/link";
-import { BedDouble, Bus, Car, CarTaxiFront, Plane, Route, Ship, Ticket, TrainFront, type LucideIcon } from "lucide-react";
 import { addDays } from "@/lib/itinerary";
-import { shortTime, type Mode, type SchedDay } from "@/lib/trip";
-
-const ICON: Record<Mode, LucideIcon> = { flight: Plane, bus: Bus, ferry: Ship, train: TrainFront, car: Car, taxi: CarTaxiFront, other: Route };
+import { shortTime, type SchedDay } from "@/lib/trip";
 
 const fmt = (ymd: string) => {
   const [y, m, d] = ymd.split("-").map(Number);
@@ -23,7 +20,7 @@ export interface StripData {
 export function ScheduleStrip({ data, from, to }: { data: StripData; from: number; to: number }) {
   const days = data.sched.slice(from, to + 1);
   // One row per item; a plan that spans these days shows once ("1–3 of 3").
-  const rows: { key: string; time: string; title: string; Icon: LucideIcon }[] = [];
+  const rows: { key: string; time: string; title: string }[] = [];
   const seenPlan = new Map<string, number>();
   days.forEach((d) =>
     d.items.forEach((it) => {
@@ -39,7 +36,6 @@ export function ScheduleStrip({ data, from, to }: { data: StripData; from: numbe
         key: it.key,
         time: label,
         title: it.sub && it.kind === "plan" ? `${it.title} · ${it.sub}` : it.sub ? `${it.title} · ${it.sub}` : it.title,
-        Icon: it.kind === "leg" && it.mode ? ICON[it.mode] : Ticket,
       });
     }),
   );
@@ -56,17 +52,15 @@ export function ScheduleStrip({ data, from, to }: { data: StripData; from: numbe
         </Link>
       </div>
       {rows.map((r) => (
-        <div key={r.key} className="flex items-center gap-2 py-0.5">
+        <div key={r.key} className="flex items-start gap-2 py-0.5">
           <span className="w-[54px] shrink-0 font-bold text-fuchsia-800">{r.time}</span>
-          <r.Icon className="h-3.5 w-3.5 shrink-0 text-fuchsia-800" strokeWidth={2} />
-          <span className="min-w-0 flex-1 truncate text-neutral-900">{r.title}</span>
+          <span className="min-w-0 flex-1 break-words text-neutral-900">{r.title}</span>
         </div>
       ))}
       {stays.map((s) => (
-        <div key={s} className="flex items-center gap-2 py-0.5">
+        <div key={s} className="flex items-start gap-2 py-0.5">
           <span className="w-[54px] shrink-0 font-bold text-neutral-500">Stay</span>
-          <BedDouble className="h-3.5 w-3.5 shrink-0 text-neutral-500" strokeWidth={2} />
-          <span className="min-w-0 flex-1 truncate text-neutral-900">{s}</span>
+          <span className="min-w-0 flex-1 break-words text-neutral-900">{s}</span>
         </div>
       ))}
     </div>

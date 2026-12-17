@@ -2,9 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { AtSign, Check, ChevronDown, Link2, Loader2 } from "lucide-react";
+import { AtSign, ChevronDown } from "lucide-react";
 import { readApi } from "@/lib/readApi";
-import { getInviteLink } from "@/app/invite-link-actions";
 import type { Attendee, EventRoster } from "@/lib/roster";
 
 const TONES = [
@@ -17,21 +16,20 @@ const TONES = [
 const COLLAPSED = 5;
 
 const STATUS: Record<Attendee["status"], { label: string; cls: string }> = {
-  going: { label: "Going", cls: "bg-sky-100 text-sky-800" },
+  going: { label: "In", cls: "bg-sky-100 text-sky-800" },
+  maybe: { label: "Maybe", cls: "bg-amber-100 text-amber-800" },
   invited: { label: "Invited", cls: "bg-neutral-100 text-neutral-600" },
-  declined: { label: "Can't go", cls: "bg-transparent text-neutral-400" },
+  declined: { label: "Out", cls: "bg-transparent text-neutral-400" },
   waitlist: { label: "Waitlist", cls: "bg-violet-100 text-violet-800" },
 };
 
 /** The event's guest list: one tappable row per person with their status and IG handle. */
 export function GuestList({
   eventId,
-  canInvite,
   onCounts,
 }: {
   eventId: string;
-  canInvite: boolean;
-  onCounts?: (going: number, invited: number, waitlist: number, capacity: number | null) => void;
+  onCounts?: (going: number, invited: number, waitlist: number, capacity: number | null, maybe: number) => void;
 }) {
   const [roster, setRoster] = useState<EventRoster | null | "loading">("loading");
   const [all, setAll] = useState(false);
@@ -42,7 +40,7 @@ export function GuestList({
       .then((r) => {
         if (!live) return;
         setRoster(r);
-        if (r) onCounts?.(r.goingCount, r.invitedCount, r.waitlistCount ?? 0, r.capacity ?? null);
+        if (r) onCounts?.(r.goingCount, r.invitedCount - (r.maybeCount ?? 0), r.waitlistCount ?? 0, r.capacity ?? null, r.maybeCount ?? 0);
       })
       .catch(() => live && setRoster(null));
     return () => {
@@ -118,59 +116,7 @@ export function GuestList({
         </button>
       )}
 
-      {canInvite && <InviteLinkRow eventId={eventId} />}
     </div>
   );
 }
 
-function InviteLinkRow({ eventId }: { eventId: string }) {
-  const [url, setUrl] = useState<string | null>(null);
-  const [state, setState] = useState<"idle" | "loading" | "copied">("idle");
-
-  useEffect(() => {
-    let live = true;
-    getInviteLink(eventId)
-      .then((r) => live && r.ok && r.url && setUrl(r.url))
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [eventId]);
-
-  async function copy() {
-    let link = url;
-    if (!link) {
-      setState("loading");
-      const r = await getInviteLink(eventId);
-      link = r.url ?? null;
-      setUrl(link);
-      setState("idle");
-    }
-    if (!link) return;
-    try {
-      if (navigator.share && window.matchMedia("(pointer: coarse)").matches) await navigator.share({ url: link });
-      else await navigator.clipboard.writeText(link);
-      setState("copied");
-      window.setTimeout(() => setState("idle"), 2000);
-    } catch {
-      /* share sheet dismissed */
-    }
-  }
-
-  return (
-    <div className="flex items-center gap-3 py-2.5 pl-4 pr-2.5">
-      <Link2 className="h-4 w-4 shrink-0 text-neutral-500" />
-      <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-neutral-600">
-        {url ? url.replace(/^https?:\/\//, "") : "Invite link"}
-      </span>
-      <button
-        type="button"
-        onClick={copy}
-        className="inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-[10px] bg-neutral-100 px-3 text-[13px] font-semibold text-neutral-900 transition hover:bg-neutral-200"
-      >
-        {state === "loading" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : state === "copied" ? <Check className="h-3.5 w-3.5" /> : null}
-        {state === "copied" ? "Copied" : "Copy link"}
-      </button>
-    </div>
-  );
-}

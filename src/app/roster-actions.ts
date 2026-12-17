@@ -99,12 +99,14 @@ export async function getEventRoster(eventId: string): Promise<EventRoster | nul
     else if (r.status === "pending" && content.waitlistedAt) {
       waitAt.set(uid, content.waitlistedAt);
       waitlist.push({ id: uid, name, status: "waitlist", isHost, feePaid, ...extra });
-    } else if (r.status === "pending") invited.push({ id: uid, name, status: "invited", isHost, feePaid, ...extra });
+    } else if (r.status === "pending")
+      invited.push({ id: uid, name, status: content.maybe === "true" ? "maybe" : "invited", isHost, feePaid, ...extra });
     else if (r.status === "dismissed") declined.push({ id: uid, name, status: "declined", isHost, feePaid, ...extra });
   }
 
   going.sort((a, b) => Number(b.isHost) - Number(a.isHost) || a.name.localeCompare(b.name));
-  invited.sort((a, b) => a.name.localeCompare(b.name));
+  // Maybes first: they've answered.
+  invited.sort((a, b) => Number(b.status === "maybe") - Number(a.status === "maybe") || a.name.localeCompare(b.name));
   waitlist.sort((a, b) => (waitAt.get(a.id) ?? "").localeCompare(waitAt.get(b.id) ?? ""));
   waitlist.forEach((a, i) => (a.position = i + 1));
 
@@ -120,6 +122,7 @@ export async function getEventRoster(eventId: string): Promise<EventRoster | nul
     invited,
     goingCount: going.length,
     invitedCount: invited.length,
+    maybeCount: invited.filter((a) => a.status === "maybe").length,
     declined,
     waitlist,
     waitlistCount: waitlist.length,

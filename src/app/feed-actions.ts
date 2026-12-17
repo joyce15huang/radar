@@ -7,7 +7,8 @@ import { formatWhen } from "@/lib/localDateTime";
 import { getActor } from "@/lib/actor";
 import type { CardStatus } from "@/lib/types";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { applyRsvp, type RsvpResult } from "@/lib/capacity";
+import { applyRsvp, promoteFromWaitlist, type RsvpResult } from "@/lib/capacity";
+import { checkTipping } from "@/lib/tipping";
 
 /**
  * Persists a card interaction from the feed. RLS already restricts writes to the
@@ -29,6 +30,8 @@ export async function updateCardStatus(id: string, status: CardStatus): Promise<
         await admin.from("cards").update({ content: rest }).eq("id", id);
       }
       const res = await applyRsvp(admin, id, status === "accepted");
+      // Saying In can tip the plan over its goal ("It's on!").
+      if (status === "accepted" && res.state === "going") await checkTipping(admin, card.event_id as string);
       // Answering a team game clears any "Are you in?" nudge still on Today.
       if (content.teamId) {
         await admin
@@ -50,6 +53,26 @@ export async function updateCardStatus(id: string, status: CardStatus): Promise<
     .update({ status })
     .eq("id", id)
     .eq("user_id", actor.actorId);
+}
+
+/**
+ * "Maybe" on a plan you were asked to: still on your calendar (faded), not
+ * counted as In. Saying Maybe after In gives your spot to the waitlist.
+ */
+export async function setMaybe(id: string): Promise<{ ok: boolean; error?: string }> {
+  const actor = await getActor();
+  if (!actor) return { ok: false, error: "You're not signed in." };
+  const admin = createAdminClient();
+  const { data: card } = await admin.from("cards").select("type, user_id, event_id, status, content").eq("id", id).maybeSingle();
+  if (!card || card.user_id !== actor.actorId || card.type !== "social_invite") return { ok: false, error: "Couldn't find that plan." };
+  const content = { ...((card.content ?? {}) as Record<string, string | null>) };
+  delete content.waitlistedAt;
+  const { error } = await admin.from("cards").update({ status: "pending", content: { ...content, maybe: "true" } }).eq("id", id);
+  if (error) return { ok: false, error: error.message };
+  if (card.status === "accepted" && card.event_id) await promoteFromWaitlist(admin, card.event_id as string);
+  revalidatePath("/calendar");
+  if (card.event_id) revalidatePath(`/event/${card.event_id}`);
+  return { ok: true };
 }
 
 export interface UpdateEventResult {

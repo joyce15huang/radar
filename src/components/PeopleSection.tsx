@@ -14,20 +14,23 @@ export function PeopleSection({
   canInvite,
   isHost = false,
   allowReinvite = false,
+  editing = false,
 }: {
   eventId: string;
   eventTitle: string;
   canInvite: boolean;
   isHost?: boolean;
   allowReinvite?: boolean;
+  /** The page's Edit mode: the host's settings (who can invite) show only here. */
+  editing?: boolean;
 }) {
   const router = useRouter();
   const [inviting, setInviting] = useState(false);
   const [rev, setRev] = useState(0);
-  const [counts, setCounts] = useState<{ going: number; invited: number; waitlist: number; capacity: number | null } | null>(null);
+  const [counts, setCounts] = useState<{ going: number; invited: number; waitlist: number; capacity: number | null; maybe: number } | null>(null);
   const onCounts = useCallback(
-    (going: number, invited: number, waitlist: number, capacity: number | null) =>
-      setCounts({ going, invited, waitlist, capacity }),
+    (going: number, invited: number, waitlist: number, capacity: number | null, maybe: number) =>
+      setCounts({ going, invited, waitlist, capacity, maybe }),
     [],
   );
   const [reinvite, setReinvite] = useState(allowReinvite);
@@ -50,7 +53,8 @@ export function PeopleSection({
           Guests
           {counts && (
             <span className="ml-1.5 text-[14px] font-medium text-neutral-500">
-              {counts.capacity ? `${counts.going} of ${counts.capacity} going` : `${counts.going} going`}
+              {counts.capacity ? `${counts.going} of ${counts.capacity} in` : `${counts.going} in`}
+              {counts.maybe > 0 ? ` · ${counts.maybe} maybe` : ""}
               {counts.waitlist > 0 ? ` · ${counts.waitlist} waitlist` : ""}
               {counts.invited > 0 ? ` · ${counts.invited} invited` : ""}
             </span>
@@ -68,8 +72,8 @@ export function PeopleSection({
       </div>
 
       <div className="overflow-hidden rounded-[18px] bg-white shadow-[0_8px_24px_rgba(80,50,35,0.07)]">
-        <GuestList key={rev} eventId={eventId} canInvite={canInvite} onCounts={onCounts} />
-        {isHost && (
+        <GuestList key={rev} eventId={eventId} onCounts={onCounts} />
+        {isHost && editing && (
           <button
             type="button"
             role="switch"
