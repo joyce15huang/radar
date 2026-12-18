@@ -6,6 +6,8 @@ import { TabNav } from "@/components/TabNav";
 import { ProfileHeader, type ProfileHeaderData } from "@/components/ProfileHeader";
 import { ProfileStats } from "@/components/ProfileStats";
 import { PastPlansGrid } from "@/components/PastPlansGrid";
+import { ProfilePosts } from "@/components/ProfilePosts";
+import { listPostsBy } from "@/app/open-post-actions";
 import { listFriends, listIncomingRequests } from "@/app/friends-actions";
 import { listTeamsOf } from "@/app/team-actions";
 import { listPastPlans } from "@/app/plan-photo-actions";
@@ -19,13 +21,14 @@ export default async function MyProfilePage({ searchParams }: { searchParams: Pr
   // Old links to the Friends subtab.
   if (["people", "friends"].includes((await searchParams).tab ?? "")) redirect("/friends");
 
-  const [{ data: profile }, teams, friends, requests, plans, tz] = await Promise.all([
+  const [{ data: profile }, teams, friends, requests, plans, tz, posts] = await Promise.all([
     supabase.from("profiles").select("display_name, bio, links, avatar_path, verified").eq("id", actorId).maybeSingle(),
     listTeamsOf(actorId),
     listFriends(),
     listIncomingRequests(),
     listPastPlans(actorId),
     serverTimeZone(),
+    listPostsBy(actorId).catch(() => null),
   ]);
 
   const header: ProfileHeaderData = {
@@ -57,6 +60,7 @@ export default async function MyProfilePage({ searchParams }: { searchParams: Pr
             { value: teams.length, label: teams.length === 1 ? "team" : "teams", href: "/teams" },
           ]}
         />
+        <ProfilePosts items={posts} isOwner />
         <PastPlansGrid plans={plans} isOwner tz={tz} />
       </div>
     </main>

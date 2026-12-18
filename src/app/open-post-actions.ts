@@ -622,3 +622,31 @@ export async function getOpenPost(id: string): Promise<{ post: FeedPost; ended: 
   }));
   return { post, ended: Date.parse(p.expires_at) < Date.now(), threads };
 }
+
+/**
+ * Everything one person has posted on Today that the viewer is allowed to see,
+ * for their profile: live posts first (soonest), then ended ones (newest).
+ * Null before migration 0048.
+ */
+export async function listPostsBy(authorId: string): Promise<{ post: FeedPost; ended: boolean }[] | null> {
+  const actor = await getActor();
+  if (!actor || !UUID_RE.test(authorId)) return [];
+  const admin = createAdminClient();
+  const { data, error } = await admin
+    .from("open_posts")
+    .select(await postCols(admin))
+    .eq("author_id", authorId)
+    .order("created_at", { ascending: false })
+    .limit(60);
+  if (error) return null;
+  const c = await circleOf(admin, actor.actorId);
+  const tz = await serverTimeZone();
+  const now = Date.now();
+  const rows = ((data ?? []) as unknown as PostRow[]).filter((p) => canSee(p, c));
+  const live = rows
+    .filter((p) => Date.parse(p.expires_at) > now)
+    .sort((a, b) => (a.starts_at ?? a.created_at).localeCompare(b.starts_at ?? b.created_at));
+  const ended = rows.filter((p) => Date.parse(p.expires_at) <= now);
+  const feed = await toFeed(admin, [...live, ...ended], c, tz);
+  return feed.map((post, i) => ({ post, ended: i >= live.length }));
+}

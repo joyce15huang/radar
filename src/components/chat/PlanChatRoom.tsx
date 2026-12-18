@@ -1,6 +1,10 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Loader2 } from "lucide-react";
+import { makeTrip } from "@/app/trip-actions";
+import { clientTimeZone, localFromIso } from "@/lib/localDateTime";
 import { NewVote, VoteCard } from "@/components/VoteSection";
 import type { Vote } from "@/lib/vote";
 import { deleteComment, postChat, sendPrivateNote } from "@/app/comment-actions";
@@ -38,6 +42,7 @@ export function PlanChatRoom({
   const [view, setView] = useState<ChatView | null>(null);
   const [votes, setVotes] = useState<Vote[]>([]);
   const [startingVote, setStartingVote] = useState(false);
+  const [tripSheet, setTripSheet] = useState(false);
   const load = useCallback(() => {
     readApi("getChat", eventId)
       .then((v) => {
@@ -94,14 +99,17 @@ export function PlanChatRoom({
                   canDecide={isHost || v.by === me}
                   isHost={isHost}
                   onChanged={load}
-                  planLabel={draft ? "Make it a plan" : "Update the plan's time"}
+                  planLabel={draft ? "Make it an event" : "Update the plan's time"}
+                  onMakeTrip={draft && isHost ? () => setTripSheet(true) : undefined}
                 />
               ),
             }))
       }
       onStartVote={peer || view?.closed ? undefined : () => setStartingVote(true)}
       overlay={
-        startingVote ? (
+        tripSheet ? (
+          <TripSheet eventId={eventId} onClose={() => setTripSheet(false)} />
+        ) : startingVote ? (
           <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/35" onClick={() => setStartingVote(false)}>
             <div
               className="max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-linen p-3 pb-[calc(1rem+env(safe-area-inset-bottom))]"
@@ -129,5 +137,72 @@ export function PlanChatRoom({
             }
       }
     />
+  );
+}
+
+/** Make it a trip: its first and last day. The group, chat and votes come along. */
+function TripSheet({ eventId, onClose }: { eventId: string; onClose: () => void }) {
+  const router = useRouter();
+  const tz = clientTimeZone();
+  const today = localFromIso(new Date().toISOString(), tz)?.date ?? new Date().toISOString().slice(0, 10);
+  const [start, setStart] = useState(today);
+  const [end, setEnd] = useState(today);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function go() {
+    setBusy(true);
+    setError(null);
+    const res = await makeTrip({ eventId, start, end, tz });
+    setBusy(false);
+    if (!res.ok) return setError(res.error ?? "Couldn't make it a trip.");
+    router.push(`/event/${eventId}`);
+  }
+
+  const field = "h-11 w-full rounded-xl bg-white px-3 text-[15px] text-neutral-900 outline-none";
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/35" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-label="Make it a trip"
+        className="w-full max-w-md space-y-3 rounded-t-3xl bg-linen p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h2 className="text-[18px] font-bold text-neutral-900">Make it a trip</h2>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="space-y-1">
+            <span className="block text-[13px] font-semibold text-neutral-600">First day</span>
+            <input
+              type="date"
+              value={start}
+              onChange={(e) => {
+                setStart(e.target.value);
+                if (e.target.value > end) setEnd(e.target.value);
+              }}
+              className={field}
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="block text-[13px] font-semibold text-neutral-600">Last day</span>
+            <input type="date" value={end} min={start} onChange={(e) => setEnd(e.target.value)} className={field} />
+          </label>
+        </div>
+        {error && <p className="text-[13px] font-medium text-rose-600">{error}</p>}
+        <div className="grid grid-cols-2 gap-2 pt-1">
+          <button type="button" onClick={onClose} disabled={busy} className="h-12 rounded-2xl bg-neutral-200/70 text-[15px] font-semibold text-neutral-800">
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={go}
+            disabled={busy}
+            className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-fuchsia-700 text-[15px] font-bold text-white disabled:opacity-60"
+          >
+            {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+            Make it a trip
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }

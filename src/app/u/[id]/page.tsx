@@ -6,6 +6,8 @@ import { TabNav } from "@/components/TabNav";
 import { ProfileHeader, type ProfileHeaderData } from "@/components/ProfileHeader";
 import { ProfileTeams } from "@/components/ProfileTeams";
 import { PastPlansGrid } from "@/components/PastPlansGrid";
+import { ProfilePosts } from "@/components/ProfilePosts";
+import { listPostsBy } from "@/app/open-post-actions";
 import { getFriendState, mutualFriends } from "@/app/friends-actions";
 import { listTeamsOf } from "@/app/team-actions";
 import { listPastPlans } from "@/app/plan-photo-actions";
@@ -26,12 +28,13 @@ export default async function UserProfilePage({ params }: { params: Promise<{ id
     .maybeSingle();
   if (!profile) notFound();
 
-  const [teams, friendState, mutuals, plans, tz] = await Promise.all([
+  const [teams, friendState, mutuals, plans, tz, posts] = await Promise.all([
     listTeamsOf(id),
     getFriendState(id),
     mutualFriends(id),
     listPastPlans(id),
     serverTimeZone(),
+    listPostsBy(id).catch(() => null),
   ]);
 
   const header: ProfileHeaderData = {
@@ -62,6 +65,7 @@ export default async function UserProfilePage({ params }: { params: Promise<{ id
             <ProfileTeams teams={teams} isOwner={false} />
           </section>
         )}
+        <ProfilePosts items={posts} isOwner={false} />
         <PastPlansGrid plans={plans} isOwner={false} tz={tz} />
       </div>
     </main>

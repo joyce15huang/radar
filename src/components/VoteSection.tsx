@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CalendarCheck, Check, Link2, Loader2, Lock, Plus, Trash2, X } from "lucide-react";
+import { CalendarCheck, Check, Link2, Loader2, Lock, Plus, Route, Trash2, X } from "lucide-react";
 import { addVoteOption, createVote, deleteVote, pickVoteOption, removeVoteOption, toggleBallot } from "@/app/vote-actions";
 import { hostOf, MAX_OPTION, MAX_QUESTION, type Vote, type VoteOption } from "@/lib/vote";
 import { Faces } from "./trip/bits";
@@ -158,6 +158,7 @@ export function VoteCard({
   isHost,
   onChanged,
   planLabel,
+  onMakeTrip,
 }: {
   eventId: string;
   vote: Vote;
@@ -168,6 +169,8 @@ export function VoteCard({
   onChanged?: () => void;
   /** In a chat, once the time vote is decided, the host's next step: "Make it a plan" / "Update the plan's time". */
   planLabel?: string;
+  /** Not a plan yet: it can also become a trip (pick its first and last day). */
+  onMakeTrip?: () => void;
 }) {
   const router = useRouter();
   // Taps show at once; the fresh counts replace them when they arrive.
@@ -354,12 +357,23 @@ export function VoteCard({
           <p className="text-[14px] font-bold text-neutral-900">
             Decided: {vote.options.find((o) => o.id === decided)?.label ?? ""}
           </p>
-          <Link
-            href={`/event/${eventId}?edit=1&when=1`}
-            className="flex h-11 items-center justify-center gap-2 rounded-xl bg-fuchsia-700 text-[14px] font-bold text-white"
-          >
-            <CalendarCheck className="h-4 w-4" /> {planLabel}
-          </Link>
+          <div className={onMakeTrip ? "grid grid-cols-2 gap-2" : ""}>
+            <Link
+              href={`/event/${eventId}?edit=1&when=1`}
+              className="flex h-11 items-center justify-center gap-2 rounded-xl bg-fuchsia-700 text-[14px] font-bold text-white"
+            >
+              <CalendarCheck className="h-4 w-4" /> {planLabel}
+            </Link>
+            {onMakeTrip && (
+              <button
+                type="button"
+                onClick={onMakeTrip}
+                className="flex h-11 items-center justify-center gap-2 rounded-xl bg-white text-[14px] font-bold text-fuchsia-800 ring-1 ring-fuchsia-200"
+              >
+                <Route className="h-4 w-4" /> Make it a trip
+              </button>
+            )}
+          </div>
         </div>
       )}
 

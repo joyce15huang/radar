@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { notify } from "@/lib/push";
 import { after } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getActor } from "@/lib/actor";
@@ -74,6 +75,65 @@ export async function createTrip(input: { title: string; start: string; end: str
     .eq("id", res.eventId);
   if (error) return { ok: false, error: error.message };
   return { ok: true, eventId: res.eventId };
+}
+
+/**
+ * Turn an existing plan (a Find a time group chat, usually) into a trip with
+ * these dates. Host only. Its people, chat and votes stay; a draft goes on
+ * everyone's calendar now.
+ */
+export async function makeTrip(input: { eventId: string; start: string; end: string; tz: string }): Promise<TripResult> {
+  const actor = await getActor();
+  if (!actor) return { ok: false, error: "You're not signed in." };
+  if (!isYmd(input.start) || !isYmd(input.end)) return { ok: false, error: "Pick the dates." };
+  const days = dayCount(input.start, input.end);
+  if (days < 1) return { ok: false, error: "The trip ends before it starts." };
+  if (days > MAX_TRIP_DAYS) return { ok: false, error: `Trips can be up to ${MAX_TRIP_DAYS} days.` };
+  const tz = safeTz(input.tz);
+  const admin = createAdminClient();
+  const { data: ev, error: evErr } = await admin
+    .from("events")
+    .select("creator_id, title, is_trip, modules")
+    .eq("id", input.eventId)
+    .maybeSingle();
+  if (evErr) return { ok: false, error: /is_trip/.test(evErr.message) ? NEEDS_0053 : evErr.message };
+  if (!ev) return { ok: false, error: "That plan is gone." };
+  if (ev.creator_id !== actor.actorId) return { ok: false, error: "Only the host can make it a trip." };
+  if (ev.is_trip) return { ok: true, eventId: input.eventId };
+
+  const eventTime = tripLabel(input.start, days);
+  const startsAt = isoFromLocal(input.start, null, tz);
+  const endsAt = isoFromLocal(addDays(input.start, days - 1), "23:59", tz);
+  const modules = [...new Set([...(((ev.modules as string[] | null) ?? []) as string[]), "expenses"])];
+  const { error } = await admin
+    .from("events")
+    .update({ is_trip: true, itinerary: blankDays(days), modules, event_time: eventTime, starts_at: startsAt })
+    .eq("id", input.eventId);
+  if (error) return { ok: false, error: error.message };
+
+  // Every copy gets the dates; a draft (not a plan yet) becomes a real one.
+  const { data: cards } = await admin
+    .from("cards")
+    .select("id, user_id, status, content")
+    .eq("event_id", input.eventId)
+    .eq("type", "social_invite");
+  const guests: string[] = [];
+  for (const c of cards ?? []) {
+    const content: Record<string, string> = { ...((c.content ?? {}) as Record<string, string>), eventTime, startsAt: startsAt ?? "", endsAt: endsAt ?? "" };
+    delete content.draft;
+    await admin.from("cards").update({ content }).eq("id", c.id);
+    if (c.user_id !== actor.actorId && c.status !== "dismissed") guests.push(c.user_id as string);
+  }
+  if (guests.length)
+    notify(guests, {
+      title: `It's a trip: ${(ev.title as string) || "your plan"}`,
+      body: `${eventTime} · are you in?`,
+      url: `/event/${input.eventId}`,
+      tag: `invite-${input.eventId}`,
+      answerEventId: input.eventId,
+    });
+  syncLater(input.eventId, days);
+  return done(input.eventId, { eventId: input.eventId });
 }
 
 async function gate(eventId: string) {
