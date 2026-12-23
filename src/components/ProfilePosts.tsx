@@ -8,7 +8,7 @@ export function ProfilePosts({ items }: { items: { post: FeedPost; ended: boolea
   const live = items.filter((i) => !i.ended);
   const ended = items.filter((i) => i.ended);
   return (
-    <section className="mb-8 space-y-2.5">
+    <section id="posts" className="mb-8 scroll-mt-4 space-y-2.5">
       <h2 className="text-[18px] font-bold tracking-tight text-neutral-900">
         Posts <span className="text-[14px] font-medium text-neutral-500">{items.length}</span>
       </h2>

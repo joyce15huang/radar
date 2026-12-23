@@ -56,8 +56,8 @@ export default async function MyProfilePage({ searchParams }: { searchParams: Pr
         <ProfileStats
           stats={[
             { value: plans.filter((p) => p.hosted).length, label: "plans hosted" },
+            { value: posts?.length ?? 0, label: (posts?.length ?? 0) === 1 ? "post" : "posts", href: "#posts" },
             { value: friends.length, label: friends.length === 1 ? "friend" : "friends", href: "/friends", dot: requests.length > 0 },
-            { value: teams.length, label: teams.length === 1 ? "team" : "teams", href: "/teams" },
           ]}
         />
         <ProfilePosts items={posts} isOwner />

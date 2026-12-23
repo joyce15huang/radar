@@ -23,7 +23,7 @@ export interface PostCard {
   intro: string;
 }
 
-type Tab = "itinerary" | "schedule" | "tasks" | "bookings" | "guests" | "costs";
+type Tab = "itinerary" | "schedule" | "bookings" | "crew";
 
 /**
  * A trip's page. View mode by default: tasks first (things to do before), then
@@ -92,9 +92,10 @@ export function TripView({
   // "Schedule ›" links (from the itinerary) land here with ?tab=schedule.
   const askedTab = useSearchParams().get("tab");
   useEffect(() => {
-    if (askedTab === "schedule" || askedTab === "bookings" || askedTab === "tasks") {
+    if (askedTab === "schedule" || askedTab === "bookings" || askedTab === "tasks" || askedTab === "crew") {
       setEditing(false);
-      setTab(askedTab);
+      // Old ?tab=tasks links land on Crew, where Tasks now lives.
+      setTab(askedTab === "tasks" ? "crew" : askedTab);
       window.scrollTo({ top: 0 });
     }
   }, [askedTab]);
@@ -107,10 +108,9 @@ export function TripView({
     : [
         ...(post.has ? ([["itinerary", "Itinerary"]] as [Tab, string][]) : []),
         ["schedule", "Schedule"],
-        ["tasks", "Tasks"],
         ["bookings", "Bookings"],
-        ["guests", "Guests"],
-        ["costs", "Costs"],
+        // Who's coming, who's doing what, who owes what: one tab.
+        ["crew", "Crew"],
       ];
   const shown: Tab = tabs.some(([k]) => k === tab) ? tab : "schedule";
 
@@ -250,7 +250,7 @@ export function TripView({
               }`}
             >
               {label}
-              {k === "tasks" && openTasks > 0 && (
+              {k === "crew" && openTasks > 0 && (
                 <span
                   aria-label={`${openTasks} not done`}
                   className="ml-1 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-fuchsia-700 px-1 align-[1px] text-[11px] font-bold text-white"
@@ -315,9 +315,11 @@ export function TripView({
             ))}
           {/* Kept mounted from the start (just hidden): their data loads alongside the page,
               once, so switching tabs is instant, like Bookings. */}
-          <div hidden={shown !== "tasks"}>{tasks}</div>
-          <div hidden={shown !== "guests"}>{people}</div>
-          <div hidden={shown !== "costs"}>{costs}</div>
+          <div hidden={shown !== "crew"} className="space-y-8">
+            {people}
+            {tasks}
+            {costs}
+          </div>
         </div>
       </div>
 

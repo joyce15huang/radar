@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { CalendarCheck, CalendarPlus, MessageCircle, Send } from "lucide-react";
-import { toggleSave } from "@/app/open-post-actions";
+import { CalendarCheck, CalendarPlus, Loader2, MessageCircle, MoreHorizontal, Send, Trash2 } from "lucide-react";
+import { deleteOpenPost, toggleSave } from "@/app/open-post-actions";
 import type { FeedPost } from "@/lib/openPosts";
 import { LinkText } from "@/components/LinkText";
 
@@ -32,6 +33,20 @@ export function OpenPostItem({ post, linkBody = true, divider = true }: { post: 
   const [count, setCount] = useState(post.saves);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const router = useRouter();
+  // Your own post: ⋯ → Delete post (with a confirm step).
+  const [menu, setMenu] = useState<"closed" | "open" | "confirm">("closed");
+  const [deleting, setDeleting] = useState(false);
+  const [gone, setGone] = useState(false);
+
+  async function remove() {
+    setDeleting(true);
+    const res = await deleteOpenPost(post.id).catch(() => ({ ok: false as const }));
+    setDeleting(false);
+    if (!res.ok) return setMenu("closed");
+    setGone(true);
+    router.refresh();
+  }
 
   async function save() {
     if (busy || post.mine) return;
@@ -68,14 +83,16 @@ export function OpenPostItem({ post, linkBody = true, divider = true }: { post: 
     </>
   );
 
+  if (gone) return null;
+
   return (
-    <article className={`flex gap-3 py-3.5 ${divider ? "border-b border-neutral-200" : ""}`}>
+    <article className={`relative flex gap-3 py-3.5 ${divider ? "border-b border-neutral-200" : ""}`}>
       {/* The author's name and face open their profile. */}
       <Link href={`/u/${post.authorId}`} aria-label={`${post.authorName}'s profile`} className="shrink-0 self-start">
         <Avatar id={post.authorId} name={post.authorName} />
       </Link>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-[15px] leading-tight">
+        <p className={`truncate text-[15px] leading-tight ${post.mine ? "pr-8" : ""}`}>
           <Link href={`/u/${post.authorId}`} className="font-bold text-neutral-900 hover:underline">
             {post.authorName}
           </Link>
@@ -130,6 +147,59 @@ export function OpenPostItem({ post, linkBody = true, divider = true }: { post: 
           </button>
         </div>
       </div>
+      {post.mine && (
+        <div className="absolute right-0 top-2">
+          <button
+            type="button"
+            aria-label="Post options"
+            aria-expanded={menu !== "closed"}
+            onClick={() => setMenu(menu === "closed" ? "open" : "closed")}
+            className="flex h-9 w-9 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-100"
+          >
+            <MoreHorizontal className="h-5 w-5" />
+          </button>
+          {menu !== "closed" && (
+            <>
+              <div className="fixed inset-0 z-30" onClick={() => !deleting && setMenu("closed")} aria-hidden />
+              <div role="menu" className="absolute right-0 top-full z-40 mt-1 w-[210px] rounded-2xl bg-white p-1.5 shadow-[0_12px_32px_rgba(80,50,35,0.2)] ring-1 ring-black/5">
+                {menu === "open" ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => setMenu("confirm")}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[14px] font-semibold text-rose-700 hover:bg-rose-50"
+                  >
+                    <Trash2 className="h-4 w-4" /> Delete post
+                  </button>
+                ) : (
+                  <div className="space-y-2 p-2">
+                    <p className="text-[14px] font-semibold text-neutral-900">Delete this post?</p>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={remove}
+                        disabled={deleting}
+                        className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-rose-600 text-[13px] font-semibold text-white disabled:opacity-60"
+                      >
+                        {deleting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        Delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMenu("closed")}
+                        disabled={deleting}
+                        className="h-9 flex-1 rounded-xl bg-neutral-100 text-[13px] font-semibold text-neutral-800"
+                      >
+                        Keep
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      )}
     </article>
   );
 }

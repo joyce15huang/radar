@@ -182,6 +182,7 @@ export async function deleteOpenPost(id: string): Promise<Result> {
   if (cardIds.length) await admin.from("cards").update({ status: "dismissed" }).in("id", cardIds);
   await admin.from("open_posts").delete().eq("id", id);
   revalidatePath("/today");
+  revalidatePath("/me");
   return { ok: true };
 }
 
