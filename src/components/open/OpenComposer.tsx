@@ -123,7 +123,7 @@ export function OpenComposer({
               value={place}
               onChange={(e) => setPlace(e.target.value)}
               maxLength={60}
-              placeholder="Where (neighborhood, optional)"
+              placeholder="Location"
               aria-label="Where"
               className="w-full border-b border-neutral-200 bg-transparent pb-1.5 text-[14px] text-neutral-900 outline-none placeholder:text-neutral-500"
             />

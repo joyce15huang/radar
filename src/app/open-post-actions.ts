@@ -183,6 +183,7 @@ export async function deleteOpenPost(id: string): Promise<Result> {
   await admin.from("open_posts").delete().eq("id", id);
   revalidatePath("/today");
   revalidatePath("/me");
+  revalidatePath("/posts");
   return { ok: true };
 }
 

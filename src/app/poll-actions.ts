@@ -124,6 +124,8 @@ export async function createDirectEvent(input: {
   allowSolo?: boolean;
   /** Find a time: a group chat that isn't a plan yet. Off calendars until the host sets a date. */
   draft?: boolean;
+  /** New chat from the Chats tab: a draft with no time vote (not pinned on Calendar). */
+  chatOnly?: boolean;
 }): Promise<EventResult> {
   const actor = await getActor();
   if (!actor) return { ok: false, error: "You're not signed in." };
@@ -172,7 +174,8 @@ export async function createDirectEvent(input: {
   if (feeCents) content.fee = String(feeCents);
   if (input.venmoId?.trim()) content.venmoId = input.venmoId.trim();
   if (input.zelleId?.trim()) content.zelleId = input.zelleId.trim();
-  if (input.draft) content.draft = "true";
+  if (input.draft || input.chatOnly) content.draft = "true";
+  if (input.chatOnly) content.chatOnly = "true";
 
   const { error } = await admin.from("cards").insert([
     // The host's own copy, so the event is on their calendar too.
@@ -197,10 +200,10 @@ export async function createDirectEvent(input: {
   ]);
   if (error) return { ok: false, error: error.message };
   if (recipientIds.length) {
-    if (input.draft)
+    if (input.draft || input.chatOnly)
       notify(recipientIds, {
         title: `${hostName} started a group chat`,
-        body: `${title} · vote on a time`,
+        body: input.chatOnly ? title : `${title} · vote on a time`,
         url: `/chat/${event.id}`,
         tag: `invite-${event.id}`,
       });

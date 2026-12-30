@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { ChevronRight, Lock, Megaphone, UserPlus } from "lucide-react";
+import { ChevronRight, Lock, Megaphone, Plus, UserPlus, Users } from "lucide-react";
 import { getActor } from "@/lib/actor";
 import { PushToggle } from "@/components/PushToggle";
 import { TabNav } from "@/components/TabNav";
 import { listChats, listSoloUpcoming, type ChatRow } from "@/app/chat-list-actions";
 import { inboxCount } from "@/app/inbox-actions";
+import { listGroupChats, type TeamChatRow } from "@/app/team-chat-actions";
 import { serverTimeZone } from "@/lib/tz";
 import { initials } from "@/lib/cardTypes";
 
@@ -25,7 +26,9 @@ const href = (r: ChatRow) => (r.postId ? `/p/${r.postId}/chat?with=${r.peerId}&f
 export default async function ChatsPage() {
   const actor = await getActor();
   if (!actor) redirect("/login?next=/chats");
-  const [rows, requests, tz] = await Promise.all([listChats(), inboxCount(), serverTimeZone()]);
+  const [all, requests, tz, groups] = await Promise.all([listChats(), inboxCount(), serverTimeZone(), listGroupChats()]);
+  // Game threads live inside their group chat now.
+  const rows = groups.length ? all.filter((r) => !r.teamName) : all;
   const open = rows.filter((r) => !r.closed);
   const closed = rows.filter((r) => r.closed && r.count > 0).slice(0, 20);
   const solo = open.length === 0 ? await listSoloUpcoming() : [];
@@ -34,7 +37,15 @@ export default async function ChatsPage() {
     <main className="min-h-dvh bg-linen">
       <div className="mx-auto min-h-dvh max-w-xl px-4 pb-28 pt-6 sm:px-6 sm:pt-10">
         <TabNav />
-        <h1 className="mb-4 text-[30px] font-bold leading-tight tracking-tight text-neutral-900">Chats</h1>
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <h1 className="text-[30px] font-bold leading-tight tracking-tight text-neutral-900">Chats</h1>
+          <Link
+            href="/chats/new"
+            className="inline-flex h-10 items-center gap-1.5 rounded-full bg-fuchsia-700 px-4 text-[14px] font-semibold text-white transition hover:bg-fuchsia-800"
+          >
+            <Plus className="h-4 w-4" strokeWidth={2.6} /> New chat
+          </Link>
+        </div>
 
         {requests > 0 && (
           <Link href="/inbox" className="mb-4 flex items-center gap-3 rounded-2xl bg-fuchsia-100 px-3.5 py-3">
@@ -50,6 +61,8 @@ export default async function ChatsPage() {
             <ChevronRight className="h-4 w-4 shrink-0 text-fuchsia-800" />
           </Link>
         )}
+
+        <Groups groups={groups} tz={tz} />
 
         {open.length === 0 ? (
           <>
@@ -175,6 +188,67 @@ export default async function ChatsPage() {
         </div>
       </div>
     </main>
+  );
+}
+
+function Groups({ groups, tz }: { groups: TeamChatRow[]; tz: string }) {
+  return (
+    <section className="mb-6 space-y-2">
+      <div className="flex items-center justify-between">
+        <h2 className="text-[12px] font-bold uppercase tracking-wide text-neutral-500">Groups</h2>
+        <Link href="/teams/new" className="text-[13px] font-semibold text-fuchsia-800 hover:underline">
+          New group
+        </Link>
+      </div>
+      {groups.length === 0 ? (
+        <Link href="/teams/new" className={`${card} flex items-center gap-3 px-3.5 py-3 transition hover:bg-neutral-50`}>
+          <span className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-[14px] bg-neutral-100">
+            <Users className="h-5 w-5 text-neutral-600" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-semibold text-neutral-900">Start a group</span>
+            <span className="block text-[13px] text-neutral-500">A team, a club, a standing crew — chat, schedule, who&rsquo;s in</span>
+          </span>
+          <ChevronRight className="h-4 w-4 shrink-0 text-neutral-400" />
+        </Link>
+      ) : (
+        <ul className={`${card} divide-y divide-neutral-100`}>
+          {groups.map((g) => (
+            <li key={g.teamId}>
+              <Link href={`/team/${g.teamId}/chat`} className="flex items-center gap-3 px-3.5 py-3 transition hover:bg-neutral-50">
+                <span className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-[14px] bg-neutral-900 text-[13px] font-bold text-white">
+                  {initials(g.name)}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className={`block truncate text-[15px] ${g.unread ? "font-bold" : "font-semibold"} text-neutral-900`}>
+                    {g.name}
+                    <span className="font-medium text-neutral-500"> · {g.members}</span>
+                  </span>
+                  <span className={`block truncate text-[13px] ${g.unread ? "text-neutral-700" : "text-neutral-500"}`}>
+                    {g.last
+                      ? `${g.last.author ? `${g.last.author}: ` : ""}${g.last.body}`
+                      : g.next
+                        ? `Next: ${g.next.title} · ${new Date(g.next.startsAt).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: tz })}`
+                        : "No messages yet"}
+                  </span>
+                </span>
+                <span className="flex shrink-0 flex-col items-end gap-1">
+                  {g.last && <span className="text-[12px] font-medium text-neutral-500">{when(g.last.at, tz)}</span>}
+                  {g.unread > 0 && (
+                    <span
+                      aria-label={`${g.unread} unread`}
+                      className="flex h-5 min-w-5 items-center justify-center rounded-full bg-fuchsia-700 px-1.5 text-[11px] font-bold text-white"
+                    >
+                      {g.unread > 99 ? "99+" : g.unread}
+                    </span>
+                  )}
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

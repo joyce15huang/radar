@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
-import { ChevronLeft, ChevronRight, Pencil } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getActor } from "@/lib/actor";
 import { EventActions } from "@/components/EventActions";
@@ -15,6 +15,7 @@ import { PostComposer } from "@/components/PostComposer";
 import { AddSectionBar } from "@/components/SectionControls";
 import { EventPhotos } from "@/components/EventPhotos";
 import { PlanMenu } from "@/components/PlanMenu";
+import { ShareButton } from "@/components/ShareButton";
 import { VoteSection } from "@/components/VoteSection";
 import { loadVotes } from "@/lib/voteServer";
 import { AskStatus, ItsOn } from "@/components/AskStatus";
@@ -349,7 +350,7 @@ export default async function EventPage({
             tasks={<TaskSection eventId={id} canRemove={isHost} />}
             openTasks={openTasks}
             costs={<LedgerSection eventId={id} canRemove={isHost} />}
-            menu={isHost && myCard?.id ? <PlanMenu cardId={myCard.id as string} eventId={id} hasGuests={hasGuests} /> : null}
+            hostMenu={isHost && myCard?.id ? { cardId: myCard.id as string, hasGuests } : null}
           />
         </div>
       </main>
@@ -377,18 +378,6 @@ export default async function EventPage({
             <ChevronLeft className="h-6 w-6" strokeWidth={2.2} />
           </Link>
           <div className="flex items-center gap-2">
-          {/* Chat: a small icon up top, same as on a trip (not in Edit). */}
-          {!editing && (
-            <Link
-              href={`/chat/${id}`}
-              aria-label="Chat"
-              className="flex h-10 w-10 items-center justify-center rounded-full border border-neutral-200 bg-white text-neutral-900 transition hover:bg-neutral-100"
-            >
-              <MessageCircle className="h-[18px] w-[18px]" />
-            </Link>
-          )}
-          {isHost && (
-            <>
             {editing ? (
               <Link
                 href={`/event/${id}`}
@@ -399,18 +388,21 @@ export default async function EventPage({
                 Done
               </Link>
             ) : (
-              <Link
-                href={`/event/${id}?edit=1`}
-                replace
-                scroll={false}
-                className="inline-flex h-10 items-center gap-1.5 rounded-full bg-white px-4 text-[14px] font-semibold text-neutral-900 shadow-[0_1px_2px_rgba(0,0,0,0.06)] transition hover:bg-neutral-50"
-              >
-                <Pencil className="h-3.5 w-3.5" /> Edit
-              </Link>
+              <>
+                {/* Chat and Share up top, same as on a trip; Edit lives in ⋯ (host). */}
+                <Link
+                  href={`/chat/${id}`}
+                  aria-label="Chat"
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-neutral-200 bg-white text-neutral-900 transition hover:bg-neutral-100"
+                >
+                  <MessageCircle className="h-[18px] w-[18px]" />
+                </Link>
+                <ShareButton eventId={id} title={title} />
+                {isHost && myCard?.id && (
+                  <PlanMenu cardId={myCard.id as string} eventId={id} hasGuests={hasGuests} editHref={`/event/${id}?edit=1`} />
+                )}
+              </>
             )}
-            {myCard?.id && <PlanMenu cardId={myCard.id as string} eventId={id} hasGuests={hasGuests} />}
-            </>
-          )}
           </div>
         </div>
 

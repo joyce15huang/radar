@@ -39,8 +39,10 @@ export default async function CalendarPage() {
   const friends = await friendIdSet(createAdminClient(), actorId);
   // Find a time group chats aren't plans yet: off the calendar, pinned on top as open asks instead.
   const isDraft = (r: unknown) => ((r as CardRow).content as Record<string, unknown> | null)?.draft === "true";
+  // (Plain group chats started from Chats aren't asks: they stay in Chats.)
+  const isChatOnly = (r: unknown) => ((r as CardRow).content as Record<string, unknown> | null)?.chatOnly === "true";
   const drafts = (rows ?? [])
-    .filter((r) => isDraft(r) && !isStrangerInvite(r as CardRow, actorId, friends))
+    .filter((r) => isDraft(r) && !isChatOnly(r) && !isStrangerInvite(r as CardRow, actorId, friends))
     .map((r) => rowToCard(r as CardRow))
     .filter((c): c is DigestCardData => c !== null && (c.status === "accepted" || c.status === "pending"));
   const all = (rows ?? [])

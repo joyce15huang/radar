@@ -10,6 +10,8 @@ import { buildSchedule, type Leg, type PlanItem, type Stay } from "@/lib/trip";
 import { setTripDates } from "@/app/trip-actions";
 import { CARD, dayOf, Faces } from "./bits";
 import { StaysGrid, StaysList, StayView } from "./StaysGrid";
+import { PlanMenu } from "@/components/PlanMenu";
+import { ShareButton } from "@/components/ShareButton";
 import { labelAt, ScheduleEdit, type OpenBooking } from "./ScheduleEdit";
 import { RidesSection } from "./RidesSection";
 import { PlansSection } from "./PlansSection";
@@ -46,7 +48,7 @@ export function TripView({
   tasks,
   openTasks = 0,
   costs,
-  menu,
+  hostMenu = null,
 }: {
   eventId: string;
   title: string;
@@ -68,8 +70,10 @@ export function TripView({
   /** Tasks not done yet: the number on the Tasks tab. */
   openTasks?: number;
   costs: React.ReactNode;
-  /** The host's ⋯ menu (cancel plan), beside Edit. */
+  /** Kept for callers; the ⋯ menu is built here now (Edit + the host's Delete). */
   menu?: React.ReactNode;
+  /** The host's own card + whether anyone else is on it (for Delete / Cancel plan in ⋯). */
+  hostMenu?: { cardId: string; hasGuests: boolean } | null;
 }) {
   // A fresh trip opens in edit mode, where the filling-in happens.
   const empty = stays.length + legs.length + plans.length === 0 && !post.has;
@@ -138,20 +142,35 @@ export function TripView({
             <MessageCircle className="h-[18px] w-[18px]" />
           </Link>
         )}
-        <button
-          type="button"
-          onClick={() => {
-            setEditing(!editing);
-            setEditStay(null);
-            setEditItem(null);
-          }}
-          className={`shrink-0 rounded-full px-4 py-1.5 text-[14px] font-bold ${
-            editing ? "bg-neutral-900 text-white" : "border border-neutral-200 text-neutral-900"
-          }`}
-        >
-          {editing ? "Done" : "Edit"}
-        </button>
-        {menu}
+        {editing ? (
+          <button
+            type="button"
+            onClick={() => {
+              setEditing(false);
+              setEditStay(null);
+              setEditItem(null);
+            }}
+            className="shrink-0 rounded-full bg-neutral-900 px-4 py-1.5 text-[14px] font-bold text-white"
+          >
+            Done
+          </button>
+        ) : (
+          <>
+            <ShareButton eventId={eventId} title={title} />
+            {/* Edit lives in ⋯ (with the host's Delete / Cancel plan). */}
+            <PlanMenu
+              eventId={eventId}
+              cardId={hostMenu?.cardId}
+              hasGuests={hostMenu?.hasGuests ?? false}
+              canDelete={!!hostMenu}
+              onEdit={() => {
+                setEditing(true);
+                setEditStay(null);
+                setEditItem(null);
+              }}
+            />
+          </>
+        )}
         </div>
       </div>
       {!editing && post.intro && <p className="mt-3 text-[16px] leading-relaxed text-neutral-900">{post.intro}</p>}

@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Loader2, Repeat, Plus, ClipboardPaste } from "lucide-react";
-import { parseSeasonText, addTeamEvents, addWeeklyPractice, type NewTeamEvent } from "@/app/team-actions";
+import { Check, ClipboardPaste, ImageUp, Loader2, Plus, Repeat } from "lucide-react";
+import { parseSeasonText, parseSeasonImage, previewSeason, addTeamEvents, addWeeklyPractice, type NewTeamEvent } from "@/app/team-actions";
+import type { ImportStatus } from "@/lib/teams";
 import type { ParsedEvent } from "@/lib/parse/schedule";
 import { clientTimeZone, isoFromLocal } from "@/lib/localDateTime";
 import { fieldCls } from "./CreateTeamForm";
@@ -38,10 +39,10 @@ export function SeasonSetup({ teamId, teamName, hasEvents }: { teamId: string; t
           </p>
           <button
             type="button"
-            onClick={() => router.push(`/team/${teamId}`)}
+            onClick={() => router.push(`/team/${teamId}/chat`)}
             className="shrink-0 text-[14px] font-bold text-green-900 hover:underline"
           >
-            Back to team
+            Open chat
           </button>
         </div>
       )}
@@ -55,79 +56,180 @@ export function SeasonSetup({ teamId, teamName, hasEvents }: { teamId: string; t
 
 /* ----------------------------- paste schedule ----------------------------- */
 
+function toItems(games: ParsedEvent[]): NewTeamEvent[] {
+  return games.map((g) => ({
+    title: g.title,
+    startsAt: g.startsAt as string,
+    hasTime: g.hasTime,
+    location: g.location,
+    kind: "game" as const,
+    opponent: g.opponent,
+    homeAway: g.homeAway,
+  }));
+}
+
+/** Shrink a photo to a JPEG no wider/taller than 1600px; PDFs pass through. */
+async function fileToDataUrl(file: File): Promise<string> {
+  const raw = await new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(file);
+  });
+  if (file.type === "application/pdf") return raw;
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const i = new Image();
+    i.onload = () => resolve(i);
+    i.onerror = () => reject(new Error("bad image"));
+    i.src = raw;
+  });
+  const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(img.naturalWidth * scale);
+  canvas.height = Math.round(img.naturalHeight * scale);
+  canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", 0.85);
+}
+
+const TAG: Record<ImportStatus, { label: string; cls: string }> = {
+  new: { label: "New", cls: "bg-green-100 text-green-800" },
+  changed: { label: "Changed", cls: "bg-amber-100 text-amber-800" },
+  same: { label: "On schedule", cls: "bg-neutral-100 text-neutral-500" },
+};
+
 function PasteSchedule({ teamId, teamName, onAdded }: { teamId: string; teamName: string; onAdded: (m: string) => void }) {
   const [text, setText] = useState("");
+  const [alias, setAlias] = useState(teamName);
   const [games, setGames] = useState<ParsedEvent[] | null>(null);
+  const [statuses, setStatuses] = useState<ImportStatus[]>([]);
+  const [pattern, setPattern] = useState("");
   const [keep, setKeep] = useState<boolean[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"text" | "file" | "add" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  async function review(events: ParsedEvent[]) {
+    const pv = await previewSeason(teamId, toItems(events));
+    const st = pv.ok && pv.statuses ? pv.statuses : events.map(() => "new" as const);
+    setGames(events);
+    setStatuses(st);
+    setPattern(pv.pattern ?? "");
+    setKeep(st.map((s) => s !== "same"));
+  }
 
   async function read() {
     if (busy) return;
-    setBusy(true);
+    setBusy("text");
     setError(null);
-    const res = await parseSeasonText(teamId, text);
-    setBusy(false);
-    if (!res.ok || !res.events) return setError(res.error ?? "Couldn't read that.");
-    setGames(res.events);
-    setKeep(res.events.map(() => true));
+    const res = await parseSeasonText(teamId, text, alias);
+    if (!res.ok || !res.events) {
+      setBusy(null);
+      return setError(res.error ?? "Couldn't read that.");
+    }
+    await review(res.events);
+    setBusy(null);
+  }
+
+  async function upload(file: File | undefined) {
+    if (!file || busy) return;
+    if (file.type === "application/pdf" && file.size > 3_500_000) return setError("That PDF is too big — try a screenshot of just the schedule.");
+    setBusy("file");
+    setError(null);
+    let dataUrl: string;
+    try {
+      dataUrl = await fileToDataUrl(file);
+    } catch {
+      setBusy(null);
+      return setError("Couldn't open that file — try a screenshot.");
+    }
+    const res = await parseSeasonImage(teamId, dataUrl, alias);
+    if (!res.ok || !res.events) {
+      setBusy(null);
+      return setError(res.error ?? "Couldn't read that.");
+    }
+    await review(res.events);
+    setBusy(null);
   }
 
   async function add() {
     if (!games || busy) return;
-    const items: NewTeamEvent[] = games
-      .filter((_, i) => keep[i])
-      .map((g) => ({
-        title: g.title,
-        startsAt: g.startsAt as string,
-        hasTime: g.hasTime,
-        location: g.location,
-        kind: "game",
-        opponent: g.opponent,
-        homeAway: g.homeAway,
-      }));
+    const items = toItems(games.filter((_, i) => keep[i]));
     if (items.length === 0) return;
-    setBusy(true);
+    setBusy("add");
     setError(null);
     const res = await addTeamEvents(teamId, items);
-    setBusy(false);
+    setBusy(null);
     if (!res.ok) return setError(res.error ?? "Couldn't add those.");
     setGames(null);
     setText("");
-    onAdded(`Added ${res.count} ${res.count === 1 ? "game" : "games"}.`);
+    const a = res.added ?? 0;
+    const u = res.updated ?? 0;
+    onAdded(
+      [a ? `Added ${a} ${a === 1 ? "game" : "games"}` : null, u ? `updated ${u}` : null].filter(Boolean).join(", ").replace(/^u/, "U") + ".",
+    );
   }
 
   const count = keep.filter(Boolean).length;
+  const changed = games ? statuses.filter((s, i) => keep[i] && s === "changed").length : 0;
+  const fresh = count - changed;
   return (
     <section className="space-y-3">
-      <h2 className="text-[18px] font-bold tracking-tight text-neutral-900">Paste the league schedule</h2>
+      <h2 className="text-[18px] font-bold tracking-tight text-neutral-900">Import the league schedule</h2>
       {!games ? (
         <div className={`${card} space-y-3 p-4`}>
           <label className="block space-y-1.5">
-            <span className={cap}>From the league email or website</span>
-            <textarea
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              rows={6}
-              maxLength={2000}
-              placeholder={`Wk4  10/13  8:00p  Kezar F3  ${teamName} v Mission Mavericks\nWk5  10/20  9:00p  Kezar F1  Golden Gate Utd v ${teamName}`}
-              className="w-full resize-y rounded-xl border border-neutral-200 bg-white px-3.5 py-3 font-mono text-[13px] leading-relaxed text-neutral-800 outline-none placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-200"
-            />
+            <span className={cap}>Your team on the schedule</span>
+            <input className={fieldCls} value={alias} onChange={(e) => setAlias(e.target.value)} placeholder="Team name" maxLength={60} />
           </label>
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            disabled={!!busy}
+            className="flex h-[52px] w-full items-center justify-center gap-2 rounded-2xl border-[1.5px] border-dashed border-neutral-300 text-[15px] font-semibold text-neutral-900 transition hover:bg-neutral-50 disabled:opacity-50"
+          >
+            {busy === "file" ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImageUp className="h-4 w-4" />}
+            {busy === "file" ? "Reading…" : "Upload a photo, screenshot or PDF"}
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*,application/pdf"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              void upload(f);
+            }}
+          />
+          <div className="flex items-center gap-3 text-[12px] font-semibold uppercase tracking-wide text-neutral-400">
+            <span className="h-px flex-1 bg-neutral-200" /> or paste it <span className="h-px flex-1 bg-neutral-200" />
+          </div>
+          <textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            rows={6}
+            maxLength={2000}
+            placeholder="Schedule"
+            className="w-full resize-y rounded-xl border border-neutral-200 bg-white px-3.5 py-3 font-mono text-[13px] leading-relaxed text-neutral-800 outline-none placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-200"
+          />
           <p className="text-[12px] text-neutral-500">
-            Only {teamName}&rsquo;s games are kept. You&rsquo;ll check them before anything is added.
+            Only {alias.trim() || teamName}&rsquo;s games are kept, and you check them before anything is added. Importing again updates games that moved.
           </p>
           {error && <p className="text-[13px] font-medium text-rose-700">{error}</p>}
-          <button type="button" onClick={read} disabled={busy || text.trim().length < 8} className={primary}>
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ClipboardPaste className="h-4 w-4" />}
+          <button type="button" onClick={read} disabled={!!busy || text.trim().length < 8} className={primary}>
+            {busy === "text" ? <Loader2 className="h-4 w-4 animate-spin" /> : <ClipboardPaste className="h-4 w-4" />}
             Find our games
           </button>
         </div>
       ) : (
         <div className="space-y-3">
-          <p className="text-[14px] font-medium text-neutral-600">
-            Found {games.length} {games.length === 1 ? "game" : "games"} — untick any that are wrong.
-          </p>
+          <div>
+            <p className="text-[15px] font-bold text-neutral-900">
+              {games.length} {games.length === 1 ? "game" : "games"}
+              {pattern && <span className="font-medium text-neutral-600"> · {pattern}</span>}
+            </p>
+            <p className="text-[13px] text-neutral-500">Untick any that are wrong.</p>
+          </div>
           <ul className={`${card} divide-y divide-neutral-100`}>
             {games.map((g, i) => (
               <li key={i}>
@@ -146,21 +248,28 @@ function PasteSchedule({ teamId, teamName, onAdded }: { teamId: string; teamName
                       {[g.when, g.location, g.homeAway ? (g.homeAway === "home" ? "Home" : "Away") : null].filter(Boolean).join(" · ")}
                     </span>
                   </span>
+                  {statuses[i] && (
+                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${TAG[statuses[i]].cls}`}>{TAG[statuses[i]].label}</span>
+                  )}
                 </label>
               </li>
             ))}
           </ul>
           {error && <p className="text-[13px] font-medium text-rose-700">{error}</p>}
-          <button type="button" onClick={add} disabled={busy || count === 0} className={primary}>
-            {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-            Add {count} {count === 1 ? "game" : "games"}
+          <button type="button" onClick={add} disabled={!!busy || count === 0} className={primary}>
+            {busy === "add" && <Loader2 className="h-4 w-4 animate-spin" />}
+            {changed && !fresh
+              ? `Update ${changed} ${changed === 1 ? "game" : "games"}`
+              : changed
+                ? `Add ${fresh}, update ${changed}`
+                : `Add ${count} ${count === 1 ? "game" : "games"}`}
           </button>
           <button
             type="button"
             onClick={() => setGames(null)}
             className="mx-auto block text-[14px] font-semibold text-neutral-500 hover:text-neutral-800"
           >
-            Edit the text
+            Start over
           </button>
         </div>
       )}
@@ -230,7 +339,7 @@ function WeeklyPractice({ teamId, onAdded }: { teamId: string; onAdded: (m: stri
       </label>
       <label className="block space-y-1.5">
         <span className={cap}>Where</span>
-        <input className={fieldCls} value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Garfield Square" maxLength={120} />
+        <input className={fieldCls} value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Location" maxLength={120} />
       </label>
       {error && <p className="text-[13px] font-medium text-rose-700">{error}</p>}
       <button type="submit" disabled={busy} className={primary}>
@@ -299,7 +408,7 @@ function OneGame({ teamId, onAdded }: { teamId: string; onAdded: (m: string) => 
       <h2 className="text-[18px] font-bold tracking-tight text-neutral-900">One game</h2>
       <label className="block space-y-1.5">
         <span className={cap}>Opponent</span>
-        <input className={fieldCls} value={opponent} onChange={(e) => setOpponent(e.target.value)} placeholder="Mission Mavericks" maxLength={60} />
+        <input className={fieldCls} value={opponent} onChange={(e) => setOpponent(e.target.value)} placeholder="Opponent" maxLength={60} />
       </label>
       <div role="group" aria-label="Home or away" className="grid grid-cols-2 gap-1.5 rounded-xl bg-neutral-100 p-1">
         {(["home", "away"] as const).map((h) => (
@@ -326,7 +435,7 @@ function OneGame({ teamId, onAdded }: { teamId: string; onAdded: (m: string) => 
       </div>
       <label className="block space-y-1.5">
         <span className={cap}>Where</span>
-        <input className={fieldCls} value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Kezar, Field 3" maxLength={120} />
+        <input className={fieldCls} value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Location" maxLength={120} />
       </label>
       {error && <p className="text-[13px] font-medium text-rose-700">{error}</p>}
       <button type="submit" disabled={busy} className={primary}>

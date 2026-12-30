@@ -262,7 +262,7 @@ export function PlanComposer({ initialKind }: { initialKind?: "day" | "itinerary
           <input
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="Dinner at Kin Khao"
+            placeholder={find ? "Name it" : "Event title"}
             autoFocus
             className="mt-1 w-full bg-transparent text-[30px] font-bold leading-tight tracking-tight text-neutral-900 outline-none placeholder:text-neutral-300"
           />
@@ -310,7 +310,7 @@ export function PlanComposer({ initialKind }: { initialKind?: "day" | "itinerary
                     addPerson(matches[0]);
                   }
                 }}
-                placeholder={group ? "Add someone else" : "Invite someone — type a name"}
+                placeholder={group ? "Add more people" : "Add people"}
                 aria-label="Search people to invite"
                 autoComplete="off"
                 autoCapitalize="none"
@@ -421,7 +421,7 @@ export function PlanComposer({ initialKind }: { initialKind?: "day" | "itinerary
               <input
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
-                placeholder="Where? (optional)"
+                placeholder="Location"
                 aria-label="Where"
                 className="min-w-0 flex-1 bg-transparent text-[15px] font-medium outline-none placeholder:font-normal placeholder:text-neutral-400"
               />
@@ -432,7 +432,7 @@ export function PlanComposer({ initialKind }: { initialKind?: "day" | "itinerary
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 rows={1}
-                placeholder="Add a note (optional)"
+                placeholder="Note"
                 aria-label="Note"
                 className="max-h-40 min-w-0 flex-1 resize-none bg-transparent text-[15px] leading-snug outline-none placeholder:text-neutral-400"
                 style={{ fieldSizing: "content" } as React.CSSProperties}

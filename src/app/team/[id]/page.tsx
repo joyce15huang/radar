@@ -20,8 +20,8 @@ export default async function TeamPage({ params }: { params: Promise<{ id: strin
       <div className="mx-auto min-h-dvh max-w-xl px-4 pb-16 pt-3 sm:px-6 sm:pt-6">
         <div className="mb-2 flex h-12 items-center">
           <Link
-            href="/teams"
-            aria-label="Back to Teams"
+            href="/chats"
+            aria-label="Back to Chats"
             className="-ml-2 flex h-11 w-11 items-center justify-center rounded-full text-neutral-900 transition hover:bg-neutral-200/60"
           >
             <ChevronLeft className="h-6 w-6" strokeWidth={2.2} />

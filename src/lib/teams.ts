@@ -181,3 +181,26 @@ export function gameTitle(e: { title: string; opponent: string | null; homeAway:
   if (!e.opponent) return e.title;
   return `${e.homeAway === "away" ? "at" : "vs."} ${e.opponent}`;
 }
+
+/**
+ * One line describing a batch of dates: "Thursdays 7 PM, Jan 8 – Mar 12",
+ * "Thursdays, Jan 8 – Mar 12" (times vary) or "Jan 8 – Mar 12" (days vary).
+ */
+export function schedulePattern(starts: string[], tz: string): string {
+  const ts = starts.map((s) => Date.parse(s)).filter((t) => !Number.isNaN(t)).sort((a, b) => a - b);
+  if (ts.length === 0) return "";
+  const fmt = (t: number, o: Intl.DateTimeFormatOptions) => new Date(t).toLocaleString("en-US", { timeZone: tz, ...o });
+  const day = (t: number) => fmt(t, { month: "short", day: "numeric" });
+  const range = ts.length === 1 ? day(ts[0]) : `${day(ts[0])} – ${day(ts[ts.length - 1])}`;
+  if (ts.length === 1) return `${fmt(ts[0], { weekday: "short" })}, ${range}`;
+  const weekdays = new Set(ts.map((t) => fmt(t, { weekday: "long" })));
+  if (weekdays.size !== 1) return range;
+  const times = new Set(ts.map((t) => fmt(t, { hour: "numeric", minute: "2-digit" })));
+  const wd = `${[...weekdays][0]}s`;
+  if (times.size !== 1) return `${wd}, ${range}`;
+  const time = [...times][0].replace(":00", "");
+  return `${wd} ${time}, ${range}`;
+}
+
+/** How a re-import line compares with what's already on the schedule. */
+export type ImportStatus = "new" | "changed" | "same";

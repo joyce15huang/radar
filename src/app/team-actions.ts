@@ -11,7 +11,11 @@ import { applyRsvp, promoteFromWaitlist } from "@/lib/capacity";
 import { normalizeUsername } from "@/lib/username";
 import { friendIdSet } from "@/lib/friendIds";
 import { guardedParse } from "@/lib/parse/guarded";
-import type { ParsedEvent } from "@/lib/parse/schedule";
+import { parseEventsDetailed, nowContext, type ParsedEvent, type ScheduleAttachment } from "@/lib/parse/schedule";
+import { checkParseUsage, recordParseUsage, RATE_LIMITED_MESSAGE, REPEAT_MESSAGE } from "@/lib/parse/usage";
+import { NOT_A_SCHEDULE } from "@/lib/parse/guard";
+import { postSystem } from "@/lib/teamChat";
+import { createHash } from "crypto";
 import {
   answerOf,
   canManage,
@@ -20,6 +24,8 @@ import {
   weeklyStarts,
   MAX_SEASON_EVENTS,
   NEEDS_0043,
+  schedulePattern,
+  type ImportStatus,
   type Headcount,
   type TeamAnswer,
   type TeamAnswerEntry,
@@ -648,11 +654,15 @@ export async function joinTeam(code: string, asSub: boolean): Promise<void> {
 // ---------------------------------------------------------------------------
 
 /** Turn a pasted league schedule into games to review (nothing is saved yet). */
-export async function parseSeasonText(teamId: string, text: string): Promise<{ ok: boolean; events?: ParsedEvent[]; error?: string }> {
+export async function parseSeasonText(
+  teamId: string,
+  text: string,
+  nameOnSchedule?: string,
+): Promise<{ ok: boolean; events?: ParsedEvent[]; error?: string }> {
   const m = await managed(teamId);
   if ("error" in m) return { ok: false, error: m.error };
   const tz = await serverTimeZone();
-  const res = await guardedParse(m.actor.actorId, text, { tz, multiple: true, season: { teamName: m.team.name } });
+  const res = await guardedParse(m.actor.actorId, text, { tz, multiple: true, season: { teamName: (nameOnSchedule ?? "").trim().slice(0, 60) || m.team.name } });
   if (!res.ok) return { ok: false, error: res.error };
   // Re-derive labels from the machine date so the weekday always matches.
   const events = res.events
@@ -672,63 +682,247 @@ export interface NewTeamEvent {
   homeAway?: "home" | "away";
 }
 
-/** Create games/practices and put them on every player's calendar. */
-export async function addTeamEvents(teamId: string, items: NewTeamEvent[]): Promise<TeamResult> {
-  const m = await managed(teamId);
-  if ("error" in m) return { ok: false, error: m.error };
-  const tz = await serverTimeZone();
-  const clean = items
+/** Schedule rows ready to insert (or compare with what's there). */
+function cleanItems(items: NewTeamEvent[], creatorId: string, teamId: string, tz: string) {
+  return items
     .filter((i) => i.title?.trim() && i.startsAt && !Number.isNaN(Date.parse(i.startsAt)))
     .slice(0, MAX_SEASON_EVENTS)
     .map((i) => ({
-      creator_id: m.actor.actorId,
+      creator_id: creatorId,
       title: i.title.trim().slice(0, 80),
       event_time: formatWhen(i.startsAt, tz, i.hasTime),
       // Normalized to UTC "Z" so text comparisons/sorting on starts_at line up.
       starts_at: new Date(i.startsAt).toISOString(),
       location: i.location?.trim().slice(0, 120) || null,
       team_id: teamId,
-      kind: i.kind === "practice" ? "practice" : "game",
+      kind: (i.kind === "practice" ? "practice" : "game") as TeamEventKind,
       opponent: i.opponent?.trim().slice(0, 60) || null,
       home_away: i.homeAway === "home" || i.homeAway === "away" ? i.homeAway : null,
       all_day: !i.hasTime,
     }));
-  if (clean.length === 0) return { ok: false, error: "Nothing to add — each one needs a date." };
+}
+type CleanItem = ReturnType<typeof cleanItems>[number];
 
-  // Skip anything already on the schedule (same start + same title) — re-pasting is safe.
-  const { data: have } = await m.admin
+interface ExistingRow {
+  id: string;
+  title: string | null;
+  starts_at: string | null;
+  location: string | null;
+  opponent: string | null;
+  kind: string | null;
+}
+
+/**
+ * Line each incoming item up with what's already on the schedule: the same
+ * local day and the same opponent (or title) is the same game. A match with a
+ * different time, place or title is a change, not a duplicate.
+ */
+async function matchExisting(
+  admin: Admin,
+  teamId: string,
+  clean: CleanItem[],
+  tz: string,
+): Promise<{ status: ImportStatus; match: ExistingRow | null }[]> {
+  if (clean.length === 0) return [];
+  const ts = clean.map((c) => Date.parse(c.starts_at));
+  const pad = 36 * 3_600_000;
+  const { data } = await admin
     .from("events")
-    .select("title, starts_at")
+    .select("id, title, starts_at, location, opponent, kind")
     .eq("team_id", teamId)
     .is("canceled_at", null)
-    .in(
-      "starts_at",
-      clean.map((c) => c.starts_at),
-    );
-  const key = (t: string | null, s: string | null) => `${Date.parse(s ?? "")}|${(t ?? "").trim().toLowerCase()}`;
-  const seen = new Set((have ?? []).map((h) => key(h.title as string | null, h.starts_at as string | null)));
-  const fresh = clean.filter((c) => {
-    const k = key(c.title, c.starts_at);
-    if (seen.has(k)) return false;
-    seen.add(k);
-    return true;
+    .gte("starts_at", new Date(Math.min(...ts) - pad).toISOString())
+    .lte("starts_at", new Date(Math.max(...ts) + pad).toISOString())
+    .limit(500);
+  const have = (data ?? []) as ExistingRow[];
+  const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-CA", { timeZone: tz }) : "");
+  const who = (r: { opponent: string | null; title: string | null; kind: string | null }) =>
+    `${r.kind ?? "game"}|${(r.opponent || r.title || "").trim().toLowerCase()}`;
+  const used = new Set<string>();
+  return clean.map((c) => {
+    const match =
+      have.find((h) => !used.has(h.id) && day(h.starts_at) === day(c.starts_at) && who(h) === who(c)) ?? null;
+    if (!match) return { status: "new" as const, match: null };
+    used.add(match.id);
+    const same =
+      Date.parse(match.starts_at ?? "") === Date.parse(c.starts_at) &&
+      (match.title ?? "").trim() === c.title &&
+      (match.location ?? null) === (c.location ?? null);
+    return { status: same ? ("same" as const) : ("changed" as const), match };
   });
-  if (fresh.length === 0) return { ok: false, error: "Those are already on the schedule." };
+}
 
-  const { data, error } = await m.admin.from("events").insert(fresh).select(EVENT_COLS);
-  if (error || !data) return fail(error?.message, "Couldn't add those.");
-  try {
-    await fanOut(m.admin, m.team, data as TeamEventRow[], await playerIds(m.admin, teamId), {
-      accepted: [m.actor.actorId],
-    });
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Couldn't send them out." };
+/** Before saving an import: which lines are new, changed, or already there. */
+export async function previewSeason(
+  teamId: string,
+  items: NewTeamEvent[],
+): Promise<{ ok: boolean; statuses?: ImportStatus[]; pattern?: string; error?: string }> {
+  const m = await managed(teamId);
+  if ("error" in m) return { ok: false, error: m.error };
+  const tz = await serverTimeZone();
+  const clean = cleanItems(items, m.actor.actorId, teamId, tz);
+  const res = await matchExisting(m.admin, teamId, clean, tz);
+  return { ok: true, statuses: res.map((r) => r.status), pattern: schedulePattern(clean.map((c) => c.starts_at), tz) };
+}
+
+const nounFor = (kinds: string[], n: number) => {
+  const k = new Set(kinds);
+  const base = k.size === 1 && k.has("practice") ? "practice" : k.size === 1 ? "game" : "event";
+  return n === 1 ? base : `${base}s`;
+};
+
+/**
+ * Create games/practices and put them on every player's calendar. Re-importing
+ * updates games already there (new time or field) instead of duplicating them,
+ * and the group chat gets one line about it.
+ */
+export async function addTeamEvents(
+  teamId: string,
+  items: NewTeamEvent[],
+): Promise<TeamResult & { added?: number; updated?: number }> {
+  const m = await managed(teamId);
+  if ("error" in m) return { ok: false, error: m.error };
+  const tz = await serverTimeZone();
+  const clean = cleanItems(items, m.actor.actorId, teamId, tz);
+  if (clean.length === 0) return { ok: false, error: "Nothing to add — each one needs a date." };
+
+  const matched = await matchExisting(m.admin, teamId, clean, tz);
+  const seen = new Set<string>();
+  const fresh: CleanItem[] = [];
+  const changes: { item: CleanItem; id: string }[] = [];
+  clean.forEach((c, i) => {
+    const r = matched[i];
+    if (r.status === "same") return;
+    if (r.status === "changed" && r.match) {
+      changes.push({ item: c, id: r.match.id });
+      return;
+    }
+    const k = `${Date.parse(c.starts_at)}|${c.title.toLowerCase()}`;
+    if (seen.has(k)) return;
+    seen.add(k);
+    fresh.push(c);
+  });
+  if (fresh.length === 0 && changes.length === 0) return { ok: false, error: "Those are already on the schedule." };
+
+  // Changes: move the event, then every card that shows it.
+  for (const ch of changes) {
+    const patch = {
+      title: ch.item.title,
+      starts_at: ch.item.starts_at,
+      event_time: ch.item.event_time,
+      location: ch.item.location,
+      all_day: ch.item.all_day,
+      ...(ch.item.home_away ? { home_away: ch.item.home_away } : {}),
+    };
+    const { error } = await m.admin.from("events").update(patch).eq("id", ch.id);
+    if (error) return fail(error.message, "Couldn't update the schedule.");
+    const { data: cards } = await m.admin.from("cards").select("id, content").eq("event_id", ch.id).eq("type", "social_invite");
+    await Promise.all(
+      (cards ?? []).map((c) => {
+        const content: Content = { ...((c.content as Content) ?? {}), startsAt: ch.item.starts_at, eventTime: ch.item.event_time };
+        if (ch.item.location) content.location = ch.item.location;
+        else delete content.location;
+        return m.admin.from("cards").update({ content, title: ch.item.title }).eq("id", c.id as string);
+      }),
+    );
   }
+
+  let added = 0;
+  if (fresh.length) {
+    const { data, error } = await m.admin.from("events").insert(fresh).select(EVENT_COLS);
+    if (error || !data) return fail(error?.message, "Couldn't add those.");
+    added = data.length;
+    try {
+      await fanOut(m.admin, m.team, data as TeamEventRow[], await playerIds(m.admin, teamId), {
+        accepted: [m.actor.actorId],
+      });
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : "Couldn't send them out." };
+    }
+  }
+
+  // One line in the group chat, one push.
+  let line: string;
+  if (changes.length === 0) {
+    line = `Added ${added} ${nounFor(fresh.map((f) => f.kind), added)} · ${schedulePattern(fresh.map((f) => f.starts_at), tz)}`;
+  } else {
+    const one = changes[0].item;
+    const moved =
+      changes.length === 1
+        ? `${one.title} is now ${one.event_time}${one.location ? ` at ${one.location}` : ""}`
+        : `${changes.length} ${nounFor(changes.map((c) => c.item.kind), changes.length)} changed`;
+    line = `Schedule updated: ${moved}${added ? `, ${added} added` : ""}`;
+  }
+  await postSystem(m.admin, teamId, line, { by: m.actor.actorId, push: true, teamName: m.team.name });
+
   revalidatePath(`/team/${teamId}`);
+  revalidatePath(`/team/${teamId}/chat`);
   revalidatePath("/calendar");
   revalidatePath("/today");
-  return { ok: true, teamId, count: data.length };
+  return { ok: true, teamId, count: added + changes.length, added, updated: changes.length };
 }
+
+const IMAGE_RE = /^data:(image\/jpeg|image\/png|image\/webp|application\/pdf);base64,([A-Za-z0-9+/=]+)$/;
+/** ~3.7 MB once decoded. */
+const MAX_IMAGE_B64 = 5_000_000;
+const IMAGES_PER_DAY = 12;
+
+/**
+ * A photo, screenshot or PDF of the league schedule → games to review. Captains
+ * only. The file goes to the model once and is never stored; only a hash of it
+ * is kept, to reuse the result and to count uploads.
+ */
+export async function parseSeasonImage(
+  teamId: string,
+  dataUrl: string,
+  nameOnSchedule?: string,
+): Promise<{ ok: boolean; events?: ParsedEvent[]; error?: string }> {
+  const m = await managed(teamId);
+  if ("error" in m) return { ok: false, error: m.error };
+  const hit = IMAGE_RE.exec(dataUrl ?? "");
+  if (!hit) return { ok: false, error: "That file type isn't supported — use a photo, screenshot or PDF." };
+  if (hit[2].length > MAX_IMAGE_B64) return { ok: false, error: "That file is too big — try a screenshot of just the schedule." };
+  const me = m.actor.actorId;
+  const alias = (nameOnSchedule ?? "").trim().slice(0, 60);
+  const norm = `img:${createHash("sha256").update(hit[2]).digest("hex")}:${alias.toLowerCase()}`;
+
+  const usage = await checkParseUsage(me, norm);
+  if (usage.kind === "limited") return { ok: false, error: RATE_LIMITED_MESSAGE };
+  if (usage.kind === "repeat") return { ok: false, error: REPEAT_MESSAGE };
+  const tz = await serverTimeZone();
+  let events: ParsedEvent[];
+  if (usage.kind === "cached") {
+    events = usage.events;
+  } else {
+    const { count } = await m.admin
+      .from("parse_usage")
+      .select("norm", { count: "exact", head: true })
+      .eq("user_id", me)
+      .like("norm", "img:%")
+      .gte("created_at", new Date(Date.now() - 86_400_000).toISOString());
+    if ((count ?? 0) >= IMAGES_PER_DAY) return { ok: false, error: "That's a lot of uploads today — paste the text instead, or try tomorrow." };
+    let result: { isPlan: boolean; events: ParsedEvent[] };
+    try {
+      result = await parseEventsDetailed("", {
+        nowContext: nowContext(tz),
+        multiple: true,
+        season: { teamName: alias || m.team.name },
+        attachment: { mediaType: hit[1] as ScheduleAttachment["mediaType"], data: hit[2] },
+      });
+    } catch (e) {
+      console.error("[parse] image call failed", e);
+      return { ok: false, error: "Couldn't read that right now — try again in a moment." };
+    }
+    await recordParseUsage(me, norm, result.isPlan ? result.events : null);
+    if (!result.isPlan) return { ok: false, error: NOT_A_SCHEDULE };
+    events = result.events;
+  }
+  const out = events.filter((e) => e.startsAt).map((e) => ({ ...e, when: formatWhen(e.startsAt, tz, e.hasTime) }));
+  if (out.length === 0)
+    return { ok: false, error: `Couldn't find games for ${alias || m.team.name} in that — check the name it goes by on the schedule.` };
+  return { ok: true, events: out };
+}
+
 
 /** A weekly practice from its first session through `untilYmd`. */
 export async function addWeeklyPractice(

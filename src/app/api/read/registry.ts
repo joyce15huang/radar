@@ -16,6 +16,7 @@ import { getPostThread } from "@/app/open-post-actions";
 import { listTasks } from "@/app/task-actions";
 import { listLedger } from "@/app/expense-actions";
 import { getVotes } from "@/app/vote-actions";
+import { getTeamChat } from "@/app/team-chat-actions";
 
 export const READS = {
   chatsBadge,
@@ -31,5 +32,6 @@ export const READS = {
   listTasks,
   listLedger,
   getVotes,
+  getTeamChat,
 };
 export type ReadName = keyof typeof READS;

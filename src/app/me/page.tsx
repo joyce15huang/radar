@@ -6,7 +6,6 @@ import { TabNav } from "@/components/TabNav";
 import { ProfileHeader, type ProfileHeaderData } from "@/components/ProfileHeader";
 import { ProfileStats } from "@/components/ProfileStats";
 import { PastPlansGrid } from "@/components/PastPlansGrid";
-import { ProfilePosts } from "@/components/ProfilePosts";
 import { listPostsBy } from "@/app/open-post-actions";
 import { listFriends, listIncomingRequests } from "@/app/friends-actions";
 import { listTeamsOf } from "@/app/team-actions";
@@ -56,11 +55,10 @@ export default async function MyProfilePage({ searchParams }: { searchParams: Pr
         <ProfileStats
           stats={[
             { value: plans.filter((p) => p.hosted).length, label: "plans hosted" },
-            { value: posts?.length ?? 0, label: (posts?.length ?? 0) === 1 ? "post" : "posts", href: "#posts" },
+            { value: posts?.length ?? 0, label: (posts?.length ?? 0) === 1 ? "post" : "posts", href: "/posts" },
             { value: friends.length, label: friends.length === 1 ? "friend" : "friends", href: "/friends", dot: requests.length > 0 },
           ]}
         />
-        <ProfilePosts items={posts} isOwner />
         <PastPlansGrid plans={plans} isOwner tz={tz} />
       </div>
     </main>

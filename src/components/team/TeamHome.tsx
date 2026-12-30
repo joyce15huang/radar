@@ -49,6 +49,7 @@ export function TeamHome({ team, me, tz, threads }: { team: TeamDetail; me: stri
   const manager = canManage(team.myRole);
   const [next, ...later] = team.upcoming;
   const [editing, setEditing] = useState(false);
+  const [tab, setTab] = useState<"schedule" | "members">("schedule");
 
   return (
     <div className="space-y-7">
@@ -76,6 +77,26 @@ export function TeamHome({ team, me, tz, threads }: { team: TeamDetail; me: stri
 
       {editing && <TeamSettings team={team} onDone={() => setEditing(false)} />}
 
+      <nav className="grid grid-cols-3 gap-1 rounded-2xl bg-neutral-200/70 p-1 text-[14px] font-semibold">
+        <Link
+          href={`/team/${team.id}/chat`}
+          className="flex h-10 items-center justify-center gap-1.5 rounded-xl text-neutral-600 transition hover:text-neutral-900"
+        >
+          <MessageCircle className="h-4 w-4" /> Chat
+        </Link>
+        {(["schedule", "members"] as const).map((t) => (
+          <button
+            key={t}
+            type="button"
+            onClick={() => setTab(t)}
+            className={`h-10 rounded-xl transition ${tab === t ? "bg-white text-neutral-900 shadow-sm" : "text-neutral-600 hover:text-neutral-900"}`}
+          >
+            {t === "schedule" ? "Schedule" : `Members · ${team.members.length}`}
+          </button>
+        ))}
+      </nav>
+
+      {tab === "schedule" && (<>
       {next ? (
         <NextUp ev={next} manager={manager} tz={tz} />
       ) : (
@@ -145,12 +166,15 @@ export function TeamHome({ team, me, tz, threads }: { team: TeamDetail; me: stri
       )}
 
       {team.duesCents ? <Dues team={team} me={me} manager={manager} /> : null}
+      </>)}
 
+      {tab === "members" && (<>
       <Roster team={team} me={me} manager={manager} onChange={() => router.refresh()} />
 
       <ShareLinks teamId={team.id} />
 
       {team.myRole !== "captain" && <LeaveTeam teamId={team.id} me={me} />}
+      </>)}
     </div>
   );
 }

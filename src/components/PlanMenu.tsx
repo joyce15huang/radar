@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Loader2, MoreHorizontal, Trash2 } from "lucide-react";
+import { Loader2, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import { updateCardStatus } from "@/app/feed-actions";
 import { cancelEvent } from "@/app/event-actions";
 
@@ -10,7 +11,23 @@ import { cancelEvent } from "@/app/event-actions";
  * The host's ⋯ beside Edit. Holds Cancel plan (guests on it → cancels for
  * everyone; just you → takes it off your calendar), with a confirm step.
  */
-export function PlanMenu({ cardId, eventId, hasGuests = false }: { cardId: string; eventId: string; hasGuests?: boolean }) {
+export function PlanMenu({
+  cardId,
+  eventId,
+  hasGuests = false,
+  canDelete = true,
+  onEdit,
+  editHref,
+}: {
+  cardId?: string;
+  eventId: string;
+  hasGuests?: boolean;
+  /** The host: Delete / Cancel plan. */
+  canDelete?: boolean;
+  /** Edit lives here too: a handler (trip page) or a link (plan page). */
+  onEdit?: () => void;
+  editHref?: string;
+}) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -36,7 +53,7 @@ export function PlanMenu({ cardId, eventId, hasGuests = false }: { cardId: strin
         setError(res.error ?? "Couldn't cancel the plan.");
         return;
       }
-    } else {
+    } else if (cardId) {
       await updateCardStatus(cardId, "dismissed");
     }
     router.push("/calendar");
@@ -88,14 +105,42 @@ export function PlanMenu({ cardId, eventId, hasGuests = false }: { cardId: strin
                 </div>
               </div>
             ) : (
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => setConfirming(true)}
-                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[14px] font-semibold text-rose-700 transition hover:bg-rose-50"
-              >
-                <Trash2 className="h-4 w-4" /> {label}
-              </button>
+              <>
+                {editHref ? (
+                  <Link
+                    href={editHref}
+                    replace
+                    scroll={false}
+                    role="menuitem"
+                    onClick={() => setOpen(false)}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[14px] font-semibold text-neutral-900 transition hover:bg-neutral-50"
+                  >
+                    <Pencil className="h-4 w-4" /> Edit
+                  </Link>
+                ) : onEdit ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOpen(false);
+                      onEdit();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[14px] font-semibold text-neutral-900 transition hover:bg-neutral-50"
+                  >
+                    <Pencil className="h-4 w-4" /> Edit
+                  </button>
+                ) : null}
+                {canDelete && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => setConfirming(true)}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[14px] font-semibold text-rose-700 transition hover:bg-rose-50"
+                  >
+                    <Trash2 className="h-4 w-4" /> {label}
+                  </button>
+                )}
+              </>
             )}
           </div>
         </>
